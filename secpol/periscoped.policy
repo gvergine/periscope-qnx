@@ -1,0 +1,22 @@
+# Security policy rules for periscoped (first draft).
+#
+# Start the daemon under its own type:
+#     on -T periscoped_t /sbin/periscoped &
+#
+# Verify these rules with secpolgenerate on your own image before relying on
+# them: ability and type names depend on the policy you start from.
+
+type periscoped_t;
+
+# Read /proc details (names) of processes owned by other users.
+allow periscoped_t self:ability {
+    xprocess_query
+};
+
+# Reach the network stack to serve clients. The stack's type name comes from
+# your policy (iosock_t in QNX's examples).
+allow periscoped_t iosock_t:channel connect;
+
+# The default port 7770 is above 1024, so network/bind/privport is not needed.
+# The lens needs no rules of its own: it runs under each process's existing
+# type and only opens shared-memory objects named /periscope.*.

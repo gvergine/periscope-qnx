@@ -1,0 +1,91 @@
+# Periscope design (as built)
+
+This is the design as implemented in this repository. The original design draft is the Claude Doc "Periscope — Live Call Inspector for QNX (Design Draft)" (https://claude.ai/artifact/1k5azWkSG5xbCBggnREBvF). Where the two differ, **this file wins**; the differences are listed at the end.
+
+## Goal
+
+Inspect the file opens of a live QNX 8 system from a desktop GUI, at near-zero cost when nobody is watching. The first use case is secpol denials: a process fails on a file and nothing says which file.
+
+## Parts
+
+```
+QNX target                                                     developer PC
+
+process + lens ──record──► /periscope.ring.<pid> ──drain──┐
+process + lens ──record──► /periscope.ring.<pid> ──drain──┤
+      ▲                                                   ▼
+      └──read── /periscope.ctl ◄──watch table──── periscoped ◄──PWP, TCP 7770──► Periscope GUI
+                /periscope.reg ◄──claim a slot                                    or pwpdump
+```
+
+| Part | Source | What it does |
+| --- | --- | --- |
+| Lens, `libperiscope.so` | `src/lens/lens.c` | Preloaded into processes; wraps `open`, `openat`, `creat`, `fopen`, `freopen`, `opendir` (plus `open64`, `openat64`, `fopen64` on Linux) |
+| Daemon, `periscoped` | `src/daemon/` | Owns the control block and registration table, drains rings, serves PWP |
+| Ring buffer | `src/common/ring.c` | Lock-free, many writers and one reader, in shared memory |
+| Layout | `include/periscope/layout.h` | Shared-memory structures used by lens and daemon |
+| Protocol | `include/pwp/pwp.h`, `docs/pwp.md` | The wire format |
+| `pwpdump` | `tools/pwpdump.c` | Command-line client, strace-style output |
+
+## Shared memory
+
+| Object | Writer | Readers | Contents |
+| --- | --- | --- | --- |
+| `/periscope.ctl` | daemon | every lens (read-only) | magic, layout version, generation, daemon PID, default ring size, 64 watch entries |
+| `/periscope.reg` | each lens (one slot) | daemon | 1024 PID slots, claimed with compare-and-swap |
+| `/periscope.ring.<pid>` | that process's threads | daemon | ring header + data area |
+
+On QNX these appear under `/dev/shmem`, on Linux under `/dev/shm`.
+
+**Watch table updates** work like a seqlock: the daemon makes `generation` odd, edits, then makes it even. A lens copies the table only while `generation` is even and unchanged across the copy.
+
+**Daemon restarts**: on exit, and on start for any block left by a crashed daemon, the daemon sets `generation` to `PSC_GEN_DEAD`. Lenses see the change, go dormant and re-attach to the new block within seconds. Lenses never unmap a control block (another thread may be reading it), so a restart leaks two small mappings per process.
+
+## Lens states
+
+| State | Cost per intercepted call | Leaves when |
+| --- | --- | --- |
+| Dormant (no daemon) | one counter increment; every 64 calls, if 2 s passed, one attach attempt | the attach succeeds |
+| Attached, not watched | one atomic load and compare of `generation` | `generation` moves |
+| Watched | the real call, a monotonic timestamp, one ring record | `generation` moves |
+
+Rules: libc only, no malloc on the hot path, never block (a full ring drops the event and counts it), a thread-local guard stops recursion (so `fopen` calling `open` inside libc is reported once, as `fopen`), and any setup error leaves the process as if the lens were not loaded. The daemon process itself is never traced.
+
+**fork()**: a `pthread_atfork` child handler drops the inherited ring mapping; the child gets its own ring when it first opens something.
+
+**exec()**: the new image reuses the existing ring of its PID rather than recreating it, so the daemon's mapping stays valid.
+
+## Ring buffer
+
+Records are variable length, 8-byte aligned, never split across the end (a writer that would wrap first writes a PAD record). A writer reserves space with a compare-and-swap on `reserve`, fills the record, then sets the COMMIT bit in its header with release ordering. The single reader stops at the first uncommitted record, zeroes every byte it consumes, then advances `read`, so stale bytes can never look committed.
+
+Tested in `tests/test_ring.c`: wrap-around with PAD records, drops when full, and six threads writing 1.2 million records while the reader checks per-writer order and checksums (also clean under ThreadSanitizer).
+
+## Daemon loop
+
+`poll()` with a 5 ms timeout, single-threaded:
+
+1. Accept a client (a new one replaces the old) and read commands.
+2. Drain every registered ring, turning records into PWP events: wall-clock time, interned path, process name and errno name.
+3. Once a second: release slots and rings of exited processes, send STATUS.
+4. Without a client, encoded events go to an in-memory spool (8 MB by default, `-s`); it is sent when a client connects.
+
+`periscoped -w name` (or `-W name` for failures only) creates watches at startup, so early-boot processes are traced before any GUI connects.
+
+## Differences from the design draft
+
+| Draft | As built | Why |
+| --- | --- | --- |
+| Objects under `/dev/shmem/periscope/` | Flat names `/periscope.ctl`, `/periscope.reg`, `/periscope.ring.<pid>` | `shm_open` names with subdirectories are not portable |
+| Timestamps from `ClockCycles()` | `CLOCK_MONOTONIC`, converted to wall time by the daemon | Same code on QNX and Linux; ordering is preserved |
+| Spool in a local file | Spool in memory, bounded by `-s` | Simpler; enough for early-boot captures |
+| Daemon adds parent PIDs from `/proc` | The lens writes its parent PID into the ring header; not yet sent over PWP | Avoids `/proc` lookups per process |
+| `list_processes` tells whether the lens is loaded | Reports `registered` (has a ring) and `watched` | Detecting a loaded library from outside needs QNX-specific `/proc` calls |
+| Commands `set_filter`, `fetch_spool` | `watch` takes `failures_only`; the spool is sent automatically on connect | Fewer commands |
+| Event record: path id only | Also process-name id and errno-name id | Clients need no per-OS errno tables |
+| Raw `O_*` flags | Portable `PWP_O_*` flags | QNX and Linux use different values |
+
+## Open questions
+
+- **Does wrapping the public functions catch every open?** On Linux, glibc's `fopen` opens files internally without going through the exported `open`, and the lens reports it as `fopen` anyway. On QNX this must be checked on a real image (see the spike in the README). If some libc paths bypass the wrappers, the lens should also wrap libc's lower-level connect function.
+- **Ring discovery** uses the registration table (decided). **Dormant re-check**: every 64 calls, at most once per 2 s (decided).

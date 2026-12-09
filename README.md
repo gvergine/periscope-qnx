@@ -1,1 +1,115 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/svg/lockup-on-dark.svg">
+    <img src="assets/brand/svg/lockup.svg" alt="Periscope" height="72">
+  </picture>
+</p>
+
 # periscope-qnx
+
+**See which files your QNX processes open, live, and which opens fail.**
+
+Periscope is a tracer for QNX 8. A small preload library, the *lens*, records every `open`, `openat`, `creat`, `fopen`, `freopen` and `opendir` of the processes you choose to watch. A daemon, `periscoped`, streams those events over TCP to the [Periscope GUI](https://github.com/gvergine/periscope-gui) or to the bundled `pwpdump` command-line client.
+
+The first use case is secpol: a service fails with `EACCES` or `EPERM` and nothing tells you which file it tried to open. With Periscope you see the path, the flags, the result and the errno name.
+
+```
+$ pwpdump -h 10.0.2.15 -W myservice
+12:04:31.204511 myservice[4100/1] open("/etc/myservice.conf", O_RDONLY) = -1 EACCES (13)
+12:04:31.204640 myservice[4100/1] fopen("/data/cache/index", O_RDWR|O_CREAT|O_TRUNC) = -1 EPERM (1)
+```
+
+Unwatched processes pay almost nothing: one atomic load and compare per call. Nothing is recorded until someone watches.
+
+## Status
+
+Version 0.1, first cut. The code builds and its test suite passes on Linux, where it is exercised end to end (daemon, lens and client) in CI. **It has not yet been built or run on QNX**: expect a few compile fixes on the first QNX build, and see "First run on QNX" below.
+
+## Build
+
+Requirements: QNX SDP 8.0 with its environment sourced, CMake 3.21 or later.
+
+```sh
+source ~/qnx800/qnxsdp-env.sh
+cmake --preset qnx-x86_64          # or qnx-aarch64le
+cmake --build build/qnx-x86_64
+cmake --install build/qnx-x86_64   # into install/x86_64
+```
+
+This produces:
+
+| File | Install path | Purpose |
+| --- | --- | --- |
+| `libperiscope.so` | `lib/` | The lens, loaded with `LD_PRELOAD` |
+| `periscoped` | `sbin/` | The daemon |
+| `pwpdump` | `sbin/` | Command-line client (also builds on Linux and macOS) |
+
+Periscope is distributed as source only. Build it with your own QNX SDP licence.
+
+### Host build and tests (Linux)
+
+Everything except QNX-specific paths also runs on Linux, which is how CI tests it:
+
+```sh
+cmake --preset host
+cmake --build build/host
+ctest --preset host
+```
+
+## Use
+
+Start the daemon before the processes you want to trace, then load the lens in one of three ways. All three behave the same; which one to use is your choice.
+
+| Mode | How |
+| --- | --- |
+| System-wide | In the boot script: start `periscoped &`, then `export LD_PRELOAD=/lib/libperiscope.so` before the services you care about |
+| One program | `LD_PRELOAD=/lib/libperiscope.so ./myapp` |
+| One subtree | Export `LD_PRELOAD` only in the script that launches a group of services |
+
+Then watch from the GUI, or from the command line:
+
+```sh
+pwpdump -h <target-ip> -w myservice     # every open of processes named myservice
+pwpdump -h <target-ip> -W myservice     # failures only
+pwpdump -h <target-ip> -P 4100          # one PID
+pwpdump -h <target-ip> -l               # list processes
+```
+
+To catch processes that start before any client connects, give the daemon watches up front: `periscoped -W myservice &`. Events are kept in memory (8 MB by default, `-s`) until a client connects.
+
+A lens loaded before the daemon was running stays dormant and re-attaches on its own: it checks every 64 calls, at most once every 2 seconds.
+
+### Daemon options
+
+```
+periscoped [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-w name]... [-W name]... [-v]
+```
+
+### Security policy
+
+If your image uses secpol, run the daemon under its own type and add the rules in [`secpol/periscoped.policy`](secpol/periscoped.policy). It is a first draft: check it with `secpolgenerate` on your image.
+
+## First run on QNX (the spike)
+
+The one open design question is whether wrapping libc's public functions catches every open on QNX, including those libc makes internally. To check:
+
+1. Build for your target and copy `libperiscope.so`, `periscoped` and `pwpdump` to it.
+2. Start `periscoped -v &`, then `pwpdump -w ls &`.
+3. Run `LD_PRELOAD=/path/libperiscope.so ls /tmp` and a program that calls `fopen()`.
+4. Every file the program opens should appear. If `fopen()` calls are missing, the lens needs a wrapper for libc's lower-level connect function; see [`docs/DESIGN.md`](docs/DESIGN.md).
+
+## Limits
+
+- Processes started before `LD_PRELOAD` is exported, statically linked programs and setuid programs (the runtime linker drops `LD_PRELOAD` for them) are not traced.
+- Code that sends `_IO_CONNECT` messages itself, bypassing libc, is invisible.
+- For debug builds only: the shared memory is world-writable and PWP has no authentication.
+
+## Documentation
+
+- [`docs/DESIGN.md`](docs/DESIGN.md): architecture, shared memory, lens states
+- [`docs/pwp.md`](docs/pwp.md): the wire protocol, for writing other clients
+- [`include/pwp/pwp.h`](include/pwp/pwp.h): protocol constants and encoders, header-only
+
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE).

@@ -1,0 +1,108 @@
+#!/bin/sh
+# End-to-end test on a POSIX host: periscoped + LD_PRELOAD lens + pwpdump.
+#
+#   tests/e2e.sh <build-dir>
+#
+# Copyright 2026 Giovanni Vergine
+# SPDX-License-Identifier: Apache-2.0
+set -u
+
+B=${1:?usage: e2e.sh <build-dir>}
+LENS=$B/libperiscope.so
+PORT=$((17000 + $$ % 1000))
+T=$(mktemp -d)
+DPID=
+fail=0
+
+cleanup() {
+    [ -n "$DPID" ] && kill "$DPID" 2>/dev/null && wait "$DPID" 2>/dev/null
+    rm -rf "$T"
+}
+trap cleanup EXIT
+
+start_daemon() {
+    "$B/periscoped" -a 127.0.0.1 -p "$PORT" "$@" 2>"$T/daemon.log" &
+    DPID=$!
+    sleep 0.3
+}
+
+stop_daemon() {
+    kill "$DPID" 2>/dev/null
+    wait "$DPID" 2>/dev/null
+    DPID=
+}
+
+expect() { # file pattern description
+    if grep -q -- "$2" "$1"; then
+        echo "  ok   $3"
+    else
+        echo "  FAIL $3 (no line matching: $2)"
+        fail=1
+    fi
+}
+
+expect_not() { # file pattern description
+    if grep -q -- "$2" "$1"; then
+        echo "  FAIL $3 (unexpected line matching: $2)"
+        fail=1
+    else
+        echo "  ok   $3"
+    fi
+}
+
+echo "1. watched process, every kind of open"
+start_daemon
+"$B/pwpdump" -p "$PORT" -w opener -t 5 >"$T/a.out" &
+DUMP=$!
+sleep 0.5
+cp "$B/opener" "$T/other"
+LD_PRELOAD=$LENS "$B/opener" "$T" 3 50
+LD_PRELOAD=$LENS "$T/other" "$T" 1 0
+sleep 0.5
+kill "$DUMP" 2>/dev/null; wait "$DUMP" 2>/dev/null
+expect "$T/a.out" 'open("/periscope/does/not/exist", O_RDONLY) = -1 ENOENT' "failed open() with errno name"
+expect "$T/a.out" "open(\"$T\", O_WRONLY) = -1 EISDIR" "EISDIR"
+expect "$T/a.out" 'periscope-present.txt", O_WRONLY|O_CREAT|O_TRUNC) = [0-9]' "successful open() with flags"
+expect "$T/a.out" 'openat("' "openat()"
+expect "$T/a.out" 'fopen("/periscope/missing.conf", O_RDONLY) = -1 ENOENT' "failed fopen()"
+expect "$T/a.out" "opendir(\"$T\"" "opendir()"
+expect "$T/a.out" 'creat("' "creat()"
+expect "$T/a.out" '/periscope/from/child' "forked child traced"
+expect_not "$T/a.out" '^.* other\[' "unwatched process stays silent"
+n=$(grep -c 'opener\[' "$T/a.out")
+[ "$n" -ge 24 ] && echo "  ok   $n events" || { echo "  FAIL only $n events"; fail=1; }
+
+echo "2. failures-only watch"
+"$B/pwpdump" -p "$PORT" -W opener -t 3 >"$T/b.out" &
+DUMP=$!
+sleep 0.5
+LD_PRELOAD=$LENS "$B/opener" "$T" 2 20
+sleep 0.5
+kill "$DUMP" 2>/dev/null; wait "$DUMP" 2>/dev/null
+expect "$T/b.out" 'ENOENT' "failures reported"
+expect_not "$T/b.out" ') = [0-9]' "successes filtered out"
+stop_daemon
+
+echo "3. process started before the daemon (dormant lens retries)"
+LD_PRELOAD=$LENS "$B/opener" "$T" 400 10 &
+APP=$!
+sleep 0.5
+start_daemon -w opener
+"$B/pwpdump" -p "$PORT" -t 4 >"$T/c.out"
+wait "$APP"
+expect "$T/c.out" 'opener\[' "events after the lens re-attached"
+expect "$T/c.out" 'ENOENT' "failures seen after re-attach"
+
+echo "4. events spooled while no client is connected"
+LD_PRELOAD=$LENS "$B/opener" "$T" 2 0
+sleep 0.3
+"$B/pwpdump" -p "$PORT" -t 1 >"$T/d.out"
+expect "$T/d.out" 'opener\[' "spooled events delivered on connect"
+stop_daemon
+
+if [ "$fail" -ne 0 ]; then
+    echo "daemon log:"; cat "$T/daemon.log"
+    echo "e2e: FAILED"
+    exit 1
+fi
+echo "e2e: ok"
