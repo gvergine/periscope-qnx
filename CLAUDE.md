@@ -16,3 +16,17 @@ Read `docs/DESIGN.md` first; `docs/pwp.md` is the wire protocol. The original de
 - `include/periscope/layout.h` is shared between lens and daemon: bump `PSC_LAYOUT_VERSION` on any layout change.
 - `include/pwp/pwp.h` is shared with the GUI (vendored there): keep it header-only, C and C++ compatible, and update `docs/pwp.md` with every protocol change. Never reorder existing fields; append and bump the record version.
 - Licence headers: Apache-2.0, SPDX line at the top of each source file.
+
+## Next steps (agreed 2026-12-09, for the first session with the QNX SDP)
+
+The first version was written without the SDP, so some choices were made to keep the code testable on Linux. With the SDP available, implement the original requirements on QNX. Keep the Linux path only where it still helps CI.
+
+1. **`use` messages**: embed usage text in `periscoped`, `pwpdump` and `libperiscope.so` with `usemsg`, so `use periscoped` works on the target. Add it as a CMake post-build step for QNX builds.
+2. **Timestamps from `ClockCycles()`** in the lens (cheaper than `clock_gettime`), converted by the daemon using the cycles-per-second from the system page.
+3. **Catch every open**: run the spike from the README. If libc paths bypass the public wrappers, also wrap libc's lower-level connect function.
+4. **Spool to a bounded file** for early boot, as in the design, instead of memory only.
+5. **Parent PIDs and "lens loaded"** from QNX `/proc` (`DCMD_PROC_INFO`, `DCMD_PROC_MAPDEBUG`) in `list_processes` and the events.
+6. **Shared-memory location**: check whether `/dev/shmem/periscope/` subdirectories work with `shm_open` on QNX 8; if so, follow the design.
+7. **Secpol snippet**: verify `secpol/periscoped.policy` with `secpolgenerate` on a real image.
+8. **Build on QNX** for x86_64 and aarch64le, test on QEMU, and fix whatever the first build finds.
+9. Update `docs/DESIGN.md` ("Differences from the design draft") as each item lands.
