@@ -20,7 +20,8 @@ Read `docs/DESIGN.md` first; `docs/pwp.md` is the wire protocol. The original de
 - The lens runs inside every process: libc only, no malloc on the hot path, never block, never call a wrapped function from inside the lens (use `t_in_lens`), and fall back to doing nothing on any error. A crash in the lens breaks boot.
 - Keep QNX and Linux behaviour in one code path; isolate differences with `#ifdef __QNXNTO__` / `__linux__`.
 - `include/periscope/layout.h` is shared between lens and daemon: bump `PSC_LAYOUT_VERSION` on any layout change.
-- `include/pwp/pwp.h` is shared with the GUI (vendored there): keep it header-only, C and C++ compatible, and update `docs/pwp.md` with every protocol change. Never reorder existing fields; append and bump the record version.
+- `include/pwp/pwp.h` is shared with the GUI, which uses this repo as a git submodule pinned to a release tag: keep it header-only, C and C++ compatible, and update `docs/pwp.md` with every protocol change. Never reorder existing fields; append and bump the record version.
+- Releases: bump the version in `CMakeLists.txt` and `PERISCOPED_VERSION`, run `tools/check-all.sh`, tag `vX.Y.Z` on `master` and publish a GitHub release (source only: building needs an SDP licence). A protocol change then reaches the GUI by moving its `third_party/periscope-qnx` submodule to the new tag.
 - Licence headers: Apache-2.0, SPDX line at the top of each source file.
 
 ## Status
