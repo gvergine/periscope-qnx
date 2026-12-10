@@ -21,16 +21,6 @@ Read `docs/DESIGN.md` first; `docs/pwp.md` is the wire protocol. The original de
 - `include/pwp/pwp.h` is shared with the GUI (vendored there): keep it header-only, C and C++ compatible, and update `docs/pwp.md` with every protocol change. Never reorder existing fields; append and bump the record version.
 - Licence headers: Apache-2.0, SPDX line at the top of each source file.
 
-## Next steps (agreed 2026-12-09, for the first session with the QNX SDP)
+## Status
 
-The first version was written without the SDP, so some choices were made to keep the code testable on Linux. With the SDP available, implement the original requirements on QNX. Keep the Linux path only where it still helps CI.
-
-1. ~~**`use` messages**: embed usage text in `periscoped`, `pwpdump` and `libperiscope.so` with `usemsg`, so `use periscoped` works on the target.~~ Done 2026-12-10: `#ifdef __USAGE` blocks in each source, embedded by a CMake post-build step on QNX. Keep them in sync with the `usage()` functions.
-2. ~~**Timestamps from `ClockCycles()`** in the lens (cheaper than `clock_gettime`), converted by the daemon using the cycles-per-second from the system page.~~ Done 2026-12-10 (`clockconv` in `util.c`).
-3. ~~**Catch every open**: run the spike from the README. If libc paths bypass the public wrappers, also wrap libc's lower-level connect function.~~ Done 2026-12-10: libc's internal opens go through the PLT; added `sopen` and `open_ext` wrappers instead (DESIGN.md, "Which opens the lens sees").
-4. ~~**Spool to a bounded file** for early boot, as in the design, instead of memory only.~~ Done 2026-12-10: `periscoped -f file`, in the capture format; `pwpdump -r` reads it.
-5. ~~**Parent PIDs and "lens loaded"** from QNX `/proc` (`DCMD_PROC_INFO`, `DCMD_PROC_MAPDEBUG`) in `list_processes` and the events.~~ Done 2026-12-10: `ppid` and `lens` in `list_processes`; `ppid` in event record v2 (from the ring header).
-6. ~~**Shared-memory location**: check whether `/dev/shmem/periscope/` subdirectories work with `shm_open` on QNX 8; if so, follow the design.~~ Done 2026-12-10: they work; Linux keeps flat names.
-7. ~~**Secpol snippet**: verify `secpol/periscoped.policy` with `secpolgenerate` on a real image.~~ Done 2026-12-10: regenerated and verified in restricted mode (see below).
-8. ~~**Build on QNX** for x86_64 and aarch64le, test on QEMU, and fix whatever the first build finds.~~ Done 2026-12-10: both build cleanly and pass `tests/e2e.sh` on QEMU.
-9. Update `docs/DESIGN.md` ("Differences from the design draft") as each item lands.
+The first version was written without the SDP. On 2026-12-10, with the SDP, every compromise that was made for that reason was replaced by the original design or by a measured decision: `usemsg` usage messages, `ClockCycles()` timestamps, `sopen`/`open_ext` wrappers (libc's own opens already go through the PLT), a file spool in the capture format, parent PIDs and "lens loaded" from `/proc`, shared memory under `/dev/shmem/periscope/`, and a secpol snippet verified in restricted mode. The rows left in `docs/DESIGN.md` ("Differences from the design draft") are deliberate; keep that table current when the design changes.
