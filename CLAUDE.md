@@ -9,6 +9,8 @@ Read `docs/DESIGN.md` first; `docs/pwp.md` is the wire protocol. The original de
 - Host (Linux): `cmake --preset host && cmake --build build/host && ctest --preset host`. Always run this after a change; the end-to-end test starts the daemon, preloads the lens into `tests/opener` and checks `pwpdump` output.
 - QNX: `source <sdp>/qnxsdp-env.sh`, then `cmake --preset qnx-x86_64` or `qnx-aarch64le`. QNX builds cannot run in GitHub's hosted CI (licensed SDP).
 - QNX on QEMU: `tools/vm/vm.sh create` once (mkqnximage image in `build/vm-x86_64`), then `vm.sh start` and `vm.sh test` after each QNX build; it pushes the binaries and runs `tests/e2e.sh` on the target. `-a aarch64le` for the ARM VM (emulated, slower). `vm.sh ssh <cmd>` runs commands as root; `vm.sh console <cmd>` types on the serial console when ssh is down (output lands in `build/vm-*/output/qemu.out`).
+- Secpol: `vm.sh -V secpol create` builds a second image with `secpolgenerate` running (`--secpol=open`, ports 2224/7772). Run the daemon with `on -T periscoped_t`, exercise it, read `/dev/secpolgenerate/policy`. To verify the snippet, merge it into that generated policy in place of the generated `periscoped_t` rules and recreate with `--secpol=develop --policy=<file>` (enforcing, denials in `/dev/secpolgenerate/errors`).
+- Images use secure procfs (mkqnximage's default): a non-root process cannot read even its own `/proc/<pid>` files. Do not rely on `/proc/self` in the lens; e2e.sh traces a uid-100 process on QNX to catch this.
 - `tests/e2e.sh` runs under QNX's ksh as well as Linux sh: keep it POSIX (e.g. `${1+"$@"}`, not `"$@"`, under `set -u`).
 
 ## Rules
@@ -29,6 +31,6 @@ The first version was written without the SDP, so some choices were made to keep
 4. ~~**Spool to a bounded file** for early boot, as in the design, instead of memory only.~~ Done 2026-12-10: `periscoped -f file`, in the capture format; `pwpdump -r` reads it.
 5. ~~**Parent PIDs and "lens loaded"** from QNX `/proc` (`DCMD_PROC_INFO`, `DCMD_PROC_MAPDEBUG`) in `list_processes` and the events.~~ Done 2026-12-10: `ppid` and `lens` in `list_processes`; `ppid` in event record v2 (from the ring header).
 6. ~~**Shared-memory location**: check whether `/dev/shmem/periscope/` subdirectories work with `shm_open` on QNX 8; if so, follow the design.~~ Done 2026-12-10: they work; Linux keeps flat names.
-7. **Secpol snippet**: verify `secpol/periscoped.policy` with `secpolgenerate` on a real image.
+7. ~~**Secpol snippet**: verify `secpol/periscoped.policy` with `secpolgenerate` on a real image.~~ Done 2026-12-10: regenerated and verified in restricted mode (see below).
 8. ~~**Build on QNX** for x86_64 and aarch64le, test on QEMU, and fix whatever the first build finds.~~ Done 2026-12-10: both build cleanly and pass `tests/e2e.sh` on QEMU.
 9. Update `docs/DESIGN.md` ("Differences from the design draft") as each item lands.

@@ -67,6 +67,14 @@ sleep 0.5
 cp "$B/opener" "$T/other"
 LD_PRELOAD=$LENS "$B/opener" "$T" 3 50
 LD_PRELOAD=$LENS "$T/other" "$T" 1 0
+NONROOT=
+if [ "$(uname -s)" = QNX ] && [ "$(id -u)" = 0 ]; then
+    # A service that dropped root: it cannot read its own /proc entry under
+    # secure procfs, so the lens must find its name another way.
+    NONROOT=/tmp/periscope-nonroot.$$
+    mkdir -p "$NONROOT" && chmod 777 "$NONROOT"
+    LD_PRELOAD=$LENS on -u 100:100 "$B/opener" "$NONROOT" 1 0
+fi
 sleep 0.5
 kill "$DUMP" 2>/dev/null; wait "$DUMP" 2>/dev/null
 expect "$T/a.out" 'open("/periscope/does/not/exist", O_RDONLY) = -1 ENOENT' "failed open() with errno name"
@@ -78,6 +86,10 @@ expect "$T/a.out" "opendir(\"$T\"" "opendir()"
 expect "$T/a.out" 'creat("' "creat()"
 expect "$T/a.out" '/periscope/from/child' "forked child traced"
 expect_not "$T/a.out" '^.* other\[' "unwatched process stays silent"
+if [ -n "$NONROOT" ]; then
+    expect "$T/a.out" "opener\\[.*open(\"$NONROOT/periscope-present.txt\"" "non-root process traced"
+    rm -rf "$NONROOT"
+fi
 if [ "$(uname -s)" = QNX ]; then
     expect "$T/a.out" 'sopen(".*periscope-creat.txt", O_RDONLY) = [0-9]' "sopen()"
     expect "$T/a.out" 'open_ext("/periscope/ext/missing", O_RDONLY) = -1 ENOENT' "open_ext()"

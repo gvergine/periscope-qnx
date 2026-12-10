@@ -107,7 +107,7 @@ periscoped [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-f file] [-w name]...
 
 ### Security policy
 
-If your image uses secpol, run the daemon under its own type and add the rules in [`secpol/periscoped.policy`](secpol/periscoped.policy). It is a first draft: check it with `secpolgenerate` on your image.
+If your image uses secpol, run the daemon under its own type (`on -T periscoped_t periscoped`) and add the rules in [`secpol/periscoped.policy`](secpol/periscoped.policy). They were generated with `secpolgenerate` and then verified in restricted mode on a QNX 8 image made by `mkqnximage --secpol`: listing processes, streaming events and the file spool all work with no denials. The type names of other services (`io_sock_t`) are mkqnximage's; adjust them to your policy. The lens needs no rules, and traced services may run as any user and type.
 
 
 ## Limits

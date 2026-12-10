@@ -138,6 +138,14 @@ static void on_events(const uint8_t *p, uint32_t len, long max)
     fflush(stdout);
 }
 
+/* -t needs sub-second precision: time() would end `-t 1` after 1 ms at worst. */
+static uint64_t mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
 static int connect_to(const char *host, const char *port)
 {
     struct addrinfo hints, *res, *ai;
@@ -223,7 +231,7 @@ int main(int argc, char **argv)
     long max = 0, secs = 0;
     uint8_t *buf = NULL;
     size_t blen = 0, bcap = 0;
-    time_t deadline;
+    uint64_t deadline;
     char json[512];
 
     while ((opt = getopt(argc, argv, "h:p:w:W:P:Fln:t:vr:")) != -1) {
@@ -290,12 +298,12 @@ int main(int argc, char **argv)
         send_frame(fd, PWP_COMMAND, json);
     }
 
-    deadline = secs > 0 ? time(NULL) + secs : 0;
+    deadline = secs > 0 ? mono_ms() + (uint64_t)secs * 1000u : 0;
     while (!g_stop) {
         struct pollfd pfd = { fd, POLLIN, 0 };
         int pr = poll(&pfd, 1, 200);
 
-        if (deadline && time(NULL) >= deadline)
+        if (deadline && mono_ms() >= deadline)
             break;
         if (pr < 0 && errno != EINTR)
             break;

@@ -13,25 +13,36 @@
 # host 127.0.0.1:2222 -> guest ssh, 127.0.0.1:7770 -> guest PWP (x86_64);
 # aarch64le uses 2223 and 7771. Needs qnxsdp-env.sh sourced for create.
 #
+# -V secpol selects a second image, built with security policies and
+# secpolgenerate running (mkqnximage --secpol=open), in build/vm-<arch>-secpol;
+# its ports are 2 higher. Options after `create` go to mkqnximage.
+#
 # Copyright 2026 Giovanni Vergine
 # SPDX-License-Identifier: Apache-2.0
 set -eu
 
 ARCH=x86_64
-while getopts a: opt; do
+VARIANT=
+while getopts a:V: opt; do
     case $opt in
     a) ARCH=$OPTARG ;;
+    V) VARIANT=$OPTARG ;;
     *) exit 2 ;;
     esac
 done
 shift $((OPTIND - 1))
 
 TOP=$(cd "$(dirname "$0")/../.." && pwd)
-VM=$TOP/build/vm-$ARCH
+VM=$TOP/build/vm-$ARCH${VARIANT:+-$VARIANT}
 case $ARCH in
 x86_64)    SSH_PORT=2222; PWP_PORT=7770 ;;
 aarch64le) SSH_PORT=2223; PWP_PORT=7771 ;;
 *) echo "vm.sh: unknown arch $ARCH" >&2; exit 2 ;;
+esac
+case $VARIANT in
+'') ;;
+secpol) SSH_PORT=$((SSH_PORT + 2)); PWP_PORT=$((PWP_PORT + 2)) ;;
+*) echo "vm.sh: unknown variant $VARIANT" >&2; exit 2 ;;
 esac
 
 ssh_vm() {
@@ -132,7 +143,9 @@ console() {
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 case $cmd in
-create) create "$@" ;;
+create)
+    [ "$VARIANT" = secpol ] && set -- --secpol=open "$@"
+    create "$@" ;;
 start)  start ;;
 stop)   stop ;;
 push)   push ;;

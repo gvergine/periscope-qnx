@@ -40,6 +40,7 @@
 #endif
 #ifdef __QNXNTO__
 #include <sys/neutrino.h>
+#include <sys/process.h>
 #endif
 
 #include "periscope/layout.h"
@@ -174,15 +175,27 @@ static void resolve(void)
 static void read_own_name(void)
 {
 #ifdef __QNXNTO__
+    /*
+     * _cmdname() reads the path the kernel put in the auxiliary vector at
+     * exec. /proc/self/exefile is mode 0 under secure procfs (mkqnximage's
+     * default), so a process that dropped root cannot read its own.
+     */
     const char *src = "/proc/self/exefile";
+    const char *path = _cmdname(NULL);
 #else
     const char *src = "/proc/self/comm";
+    const char *path = NULL;
 #endif
     char buf[512];
     ssize_t n = -1;
-    int fd = real_open ? real_open(src, O_RDONLY) : -1;
+    int fd;
 
-    if (fd >= 0) {
+    if (path && path[0]) {
+        const char *base = strrchr(path, '/');
+        snprintf(g_name, sizeof g_name, "%s", base ? base + 1 : path);
+        return;
+    }
+    if ((fd = real_open ? real_open(src, O_RDONLY) : -1) >= 0) {
         n = read(fd, buf, sizeof buf - 1);
         close(fd);
     }
