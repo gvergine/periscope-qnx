@@ -5,9 +5,11 @@
 #   tools/vm/vm.sh [-a arch] start       boot it headless, wait for startup
 #   tools/vm/vm.sh [-a arch] stop
 #   tools/vm/vm.sh [-a arch] push        copy build/qnx-<arch> binaries to /data/psc
-#   tools/vm/vm.sh [-a arch] test        push, then run tests/e2e.sh on the target
+#   tools/vm/vm.sh [-a arch] test        push, then run the unit tests and
+#                                        tests/e2e.sh on the target
 #                                        (-V boot: rebuild, boot, check the boot trace;
 #                                        needs build/host/pwpdump)
+#   tools/vm/vm.sh [-a arch] bench       cost of open() with the lens in each state
 #   tools/vm/vm.sh [-a arch] console cmd type a line on the serial console
 #   tools/vm/vm.sh [-a arch] ssh [cmd]   run a command (or a shell) as root
 #
@@ -157,7 +159,8 @@ stop() {
 push() {
     B=$TOP/build/qnx-$ARCH
     ssh_vm 'mkdir -p /data/psc'
-    tar -cf - -C "$B" libperiscope.so periscoped pwpdump opener -C "$TOP/tests" e2e.sh |
+    tar -cf - -C "$B" libperiscope.so periscoped pwpdump opener test_ring test_util bench_open \
+        -C "$TOP/tests" e2e.sh |
         ssh_vm 'tar -C /data/psc -xf -'
     echo "vm.sh: pushed to /data/psc"
 }
@@ -214,12 +217,28 @@ boot_test() {
 run_test() {
     [ "$VARIANT" = boot ] && { boot_test; return; }
     push
-    ssh_vm 'cd /data/psc && sh ./e2e.sh /data/psc'
+    ssh_vm 'cd /data/psc && ./test_ring && ./test_util && sh ./e2e.sh /data/psc'
 }
 
 # Type one command line on the serial console and print what follows.
 console() {
     printf '%s\r' "$*" | socat -t 3 - "UNIX-CONNECT:$VM/output/console.sock"
+}
+
+# What the lens costs per open(), in each of its states.
+bench() {
+    push >/dev/null
+    ssh_vm 'cd /data/psc
+        L=/data/psc/libperiscope.so
+        slay -f periscoped 2>/dev/null; sleep 0.3
+        echo "no lens:               $(./bench_open) ns per open"
+        echo "lens, no daemon:       $(LD_PRELOAD=$L ./bench_open) ns"
+        ./periscoped -b -a 127.0.0.1 -p 17999
+        echo "lens, not watched:     $(LD_PRELOAD=$L ./bench_open) ns"
+        slay -f periscoped; sleep 0.3
+        ./periscoped -b -a 127.0.0.1 -p 17999 -k 16384 -w bench_open
+        echo "lens, watched:         $(LD_PRELOAD=$L ./bench_open) ns (one event per call)"
+        slay -f periscoped'
 }
 
 cmd=${1:-}
@@ -232,7 +251,8 @@ start)  start ;;
 stop)   stop ;;
 push)   push ;;
 test)   run_test ;;
+bench)  bench ;;
 ssh)    ssh_vm "$@" ;;
 console) console "$@" ;;
-*)      sed -n '2,14p' "$0" >&2; exit 2 ;;
+*)      sed -n '2,18p' "$0" >&2; exit 2 ;;
 esac

@@ -64,22 +64,24 @@ install(FILES include/pwp/pwp.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/pwp)
 install(FILES docs/pwp.md README.md secpol/periscoped.policy
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/periscope)
 
-# Test program for tests/e2e.sh, which also runs on QNX targets (tools/vm/vm.sh test).
+# Test programs. On QNX they are built to run on the target (tools/vm/vm.sh
+# test pushes them); ctest runs them on the host.
 add_executable(opener tests/opener.c)
 target_compile_options(opener PRIVATE -O0 -U_FORTIFY_SOURCE)
 
+find_package(Threads REQUIRED)
+add_executable(test_ring tests/test_ring.c)
+target_link_libraries(test_ring PRIVATE periscope_ring Threads::Threads)
+
+add_executable(bench_open tests/bench_open.c)
+
+add_executable(test_util tests/test_util.c src/daemon/util.c)
+target_include_directories(test_util PRIVATE include src/daemon)
+
 if(PERISCOPE_BUILD_TESTS)
     enable_testing()
-    find_package(Threads REQUIRED)
-
-    add_executable(test_ring tests/test_ring.c)
-    target_link_libraries(test_ring PRIVATE periscope_ring Threads::Threads)
     add_test(NAME ring COMMAND test_ring)
-
-    add_executable(test_util tests/test_util.c src/daemon/util.c)
-    target_include_directories(test_util PRIVATE include src/daemon)
     add_test(NAME util COMMAND test_util)
-
     add_test(NAME end_to_end
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e.sh $<TARGET_FILE_DIR:periscoped>)
     set_tests_properties(end_to_end PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)

@@ -51,6 +51,17 @@ On QNX these appear under `/dev/shmem/periscope/`; procnto creates the directory
 | Attached, not watched | one atomic load and compare of `generation` | `generation` moves |
 | Watched | the real call, a `ClockCycles()` timestamp (monotonic ns on Linux), one ring record | `generation` moves |
 
+Measured with `tools/vm/vm.sh bench` (the fastest of 5 rounds of 100 000 failing opens, ns per call):
+
+| | x86_64 (KVM) | aarch64 (emulated) |
+| --- | --- | --- |
+| No lens | 16 600 to 16 800 | 77 900 |
+| Lens, no daemon | 16 700 to 16 800 | 78 000 |
+| Lens, not watched | 16 600 to 16 800 | 80 000 |
+| Lens, watched (one event per call) | 16 700 | 81 100 |
+
+On x86_64 the lens is lost in the noise of the message to the process manager. Emulation inflates the lens's own instructions more than the kernel's work, so the aarch64 figures are an upper bound.
+
 Rules: libc only, no malloc on the hot path, never block (a full ring drops the event and counts it), a thread-local guard stops recursion (so `fopen` calling `open` inside libc is reported once, as `fopen`), and any setup error leaves the process as if the lens were not loaded. The daemon process itself is never traced.
 
 **fork()**: a `pthread_atfork` child handler drops the inherited ring mapping; the child gets its own ring when it first opens something.
@@ -61,7 +72,7 @@ Rules: libc only, no malloc on the hot path, never block (a full ring drops the 
 
 Records are variable length, 8-byte aligned, never split across the end (a writer that would wrap first writes a PAD record). A writer reserves space with a compare-and-swap on `reserve`, fills the record, then sets the COMMIT bit in its header with release ordering. The single reader stops at the first uncommitted record, zeroes every byte it consumes, then advances `read`, so stale bytes can never look committed.
 
-Tested in `tests/test_ring.c`: wrap-around with PAD records, drops when full, and six threads writing 1.2 million records while the reader checks per-writer order and checksums (also clean under ThreadSanitizer).
+Tested in `tests/test_ring.c`: wrap-around with PAD records, drops when full, and six threads writing 1.2 million records while the reader checks per-writer order and checksums (also clean under ThreadSanitizer on Linux). `vm.sh test` runs it on QNX x86_64 and aarch64le as well; it passed 20 runs in a row on each. QEMU emulates aarch64 on an x86 host, whose memory ordering is stronger, so a run on real ARM hardware is still the stronger check.
 
 ## Daemon loop
 

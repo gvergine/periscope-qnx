@@ -19,7 +19,7 @@ $ pwpdump -h 10.0.2.15 -W myservice
 12:04:31.204640 myservice[4100/1] fopen("/data/cache/index", O_RDWR|O_CREAT|O_TRUNC) = -1 EPERM (1)
 ```
 
-Unwatched processes pay almost nothing: one atomic load and compare per call. Nothing is recorded until someone watches.
+Unwatched processes pay almost nothing: one atomic load and compare per call. Nothing is recorded until someone watches. Measured on QEMU (`tools/vm/vm.sh bench`), a failing `open()` costs about 17 µs on x86_64 with or without the lens, watched or not; on emulated aarch64 the lens adds about 3% unwatched and 4% watched.
 
 ## Status
 
