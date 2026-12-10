@@ -6,6 +6,8 @@
 #   tools/vm/vm.sh [-a arch] stop
 #   tools/vm/vm.sh [-a arch] push        copy build/qnx-<arch> binaries to /data/psc
 #   tools/vm/vm.sh [-a arch] test        push, then run tests/e2e.sh on the target
+#                                        (-V boot: rebuild, boot, check the boot trace;
+#                                        needs build/host/pwpdump)
 #   tools/vm/vm.sh [-a arch] console cmd type a line on the serial console
 #   tools/vm/vm.sh [-a arch] ssh [cmd]   run a command (or a shell) as root
 #
@@ -13,9 +15,13 @@
 # host 127.0.0.1:2222 -> guest ssh, 127.0.0.1:7770 -> guest PWP (x86_64);
 # aarch64le uses 2223 and 7771. Needs qnxsdp-env.sh sourced for create.
 #
-# -V secpol selects a second image, built with security policies and
-# secpolgenerate running (mkqnximage --secpol=open), in build/vm-<arch>-secpol;
-# its ports are 2 higher. Options after `create` go to mkqnximage.
+# -V selects another image in build/vm-<arch>-<variant>. Options after
+# `create` go to mkqnximage.
+#   -V secpol  security policies with secpolgenerate running
+#              (mkqnximage --secpol=open); ports 2 higher
+#   -V boot    the system-wide mode: periscoped and the lens in the IFS,
+#              the daemon started first and LD_PRELOAD exported for every
+#              service; ports 4 higher. Re-run create after each QNX build.
 #
 # Copyright 2026 Giovanni Vergine
 # SPDX-License-Identifier: Apache-2.0
@@ -42,6 +48,7 @@ esac
 case $VARIANT in
 '') ;;
 secpol) SSH_PORT=$((SSH_PORT + 2)); PWP_PORT=$((PWP_PORT + 2)) ;;
+boot)   SSH_PORT=$((SSH_PORT + 4)); PWP_PORT=$((PWP_PORT + 4)) ;;
 *) echo "vm.sh: unknown variant $VARIANT" >&2; exit 2 ;;
 esac
 
@@ -52,6 +59,31 @@ ssh_vm() {
 
 running() {
     [ -f "$VM/output/qemu.pid" ] && kill -0 "$(cat "$VM/output/qemu.pid")" 2>/dev/null
+}
+
+# The system-wide mode as the README describes it, from the very start of
+# the IFS script: every service started by startup.sh runs with the lens.
+BOOT_WATCH="slogger2 fsevmgr random devc-pty dumper io-sock dhcpcd sshd"
+case $ARCH in
+x86_64)    BOOT_WATCH="$BOOT_WATCH pci-server devc-ser8250 devb-eide" ;;
+aarch64le) BOOT_WATCH="$BOOT_WATCH devc-serpl011 devb-virtio" ;;
+esac
+boot_snippets() {
+    B=$TOP/build/qnx-$ARCH
+    cat >local/snippets/ifs_files.custom <<EOF
+# Periscope (vm.sh -V boot)
+[perms=0555] libperiscope.so=$B/libperiscope.so
+[perms=0555] periscoped=$B/periscoped
+[perms=0555] pwpdump=$B/pwpdump
+EOF
+    {
+        echo "# Periscope (vm.sh -V boot): daemon first, then the lens for everything"
+        printf '    periscoped -b -v'
+        for n in $BOOT_WATCH; do printf ' -w %s' "$n"; done
+        echo
+        echo '    LD_PRELOAD=/proc/boot/libperiscope.so'
+    } >local/snippets/ifs_start.custom
+    mkqnximage --noprompt --build >/dev/null
 }
 
 create() {
@@ -74,6 +106,7 @@ slay -f sshd
 EOF
         mkqnximage --noprompt --build >/dev/null
     fi
+    [ "$VARIANT" = boot ] && boot_snippets
     echo "vm.sh: image ready in $VM"
 }
 
@@ -129,8 +162,57 @@ push() {
     echo "vm.sh: pushed to /data/psc"
 }
 
+# -V boot: rebuild with the current binaries, boot, and check that the
+# services started by the boot script were traced from their first open.
+boot_test() {
+    out=$VM/boot-trace.txt fail=0
+    stop
+    create >/dev/null
+    start
+    # The guest's network comes up a few seconds after startup completes,
+    # and the first client that connects receives (and empties) the spooled
+    # boot trace: wait until ssh answers before connecting.
+    i=0
+    until ssh_vm true 2>/dev/null; do
+        i=$((i + 1))
+        [ $i -gt 60 ] && { echo "vm.sh: guest network not up" >&2; exit 1; }
+        sleep 1
+    done
+    i=0
+    until "$TOP/build/host/pwpdump" -p "$PWP_PORT" -v -t 3 >"$out" 2>"$out.err" &&
+          grep -q '^hello:' "$out.err"; do
+        i=$((i + 1))
+        [ $i -gt 20 ] && { echo "vm.sh: no answer from periscoped" >&2; exit 1; }
+        sleep 1
+    done
+    # Every process but the kernel, the daemon and setuid programs (ping:
+    # the runtime linker ignores LD_PRELOAD for them) must have the lens.
+    "$TOP/build/host/pwpdump" -p "$PWP_PORT" -l -t 3 | tr '{' '\n' |
+        grep '"lens":false' | grep -v -e '"name":"procnto' -e '"name":"periscoped"' -e '"name":"ping"' >"$out.nolens" || true
+    if [ -s "$out.nolens" ]; then
+        echo "  FAIL lens not loaded in:"; cat "$out.nolens"; fail=1
+    else
+        echo "  ok   lens loaded in every process started at boot"
+    fi
+    for n in $BOOT_WATCH; do
+        if grep -q "^[0-9:.]* $n\[" "$out"; then
+            echo "  ok   $n traced at boot"
+        else
+            echo "  FAIL $n: no events"; fail=1
+        fi
+    done
+    if ssh_vm 'test -e /dev/shmem/periscope/ctl && pidin -f a >/dev/null'; then
+        echo "  ok   system up, ssh works"
+    else
+        echo "  FAIL system not healthy"; fail=1
+    fi
+    echo "vm.sh: boot trace in $out ($(wc -l <"$out") events)"
+    [ $fail -eq 0 ] && echo "boot test: ok" || { echo "boot test: FAILED"; exit 1; }
+}
+
 # The host end-to-end test, run on the target against the pushed binaries.
 run_test() {
+    [ "$VARIANT" = boot ] && { boot_test; return; }
     push
     ssh_vm 'cd /data/psc && sh ./e2e.sh /data/psc'
 }

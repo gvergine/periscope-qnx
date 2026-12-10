@@ -62,6 +62,7 @@ static struct {
     const char *spool_path;   /* -f: spool to this file instead of memory */
     uint32_t ring_kb;
     int verbose;
+    int background;           /* -b */
     struct preset presets[MAX_PRESETS];
     int npresets;
 
@@ -685,7 +686,11 @@ static void proc_details(int pid, int32_t *ppid, int *lens)
         for (int i = 0; i < n && !*lens; i++) {
             const char *base;
 
-            if (!(maps[i].flags & MAP_ELF) || maps[i].offset != 0)
+            /* One lookup per object: its segments are adjacent and share an
+             * inode. (Not offset 0: files in the IFS report their offset in
+             * the boot image.) */
+            if (!(maps[i].flags & MAP_ELF) ||
+                (i > 0 && maps[i].ino == maps[i - 1].ino && maps[i].dev == maps[i - 1].dev))
                 continue;
             memset(&dbg, 0, sizeof dbg);
             dbg.info.vaddr = maps[i].vaddr;
@@ -882,15 +887,11 @@ static void handle_command(const char *cmd)
 
 /* ------------------------------------------------------------- network */
 
-static void setup_listen(void)
+static int setup_listen(void)
 {
     struct sockaddr_in sa;
-    int one = 1;
+    int one = 1, e;
 
-    D.lfd = socket(AF_INET, SOCK_STREAM, 0);
-    if (D.lfd < 0)
-        die("socket");
-    setsockopt(D.lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     memset(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET;
     sa.sin_port = htons((uint16_t)D.port);
@@ -898,11 +899,67 @@ static void setup_listen(void)
         fprintf(stderr, "periscoped: bad address %s\n", D.addr);
         exit(1);
     }
-    if (bind(D.lfd, (struct sockaddr *)&sa, sizeof sa) != 0)
-        die("bind");
-    if (listen(D.lfd, 1) != 0)
-        die("listen");
+    D.lfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (D.lfd < 0)
+        return -1;
+    setsockopt(D.lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (bind(D.lfd, (struct sockaddr *)&sa, sizeof sa) != 0 || listen(D.lfd, 1) != 0) {
+        e = errno;
+        close(D.lfd);
+        D.lfd = -1;
+        errno = e;
+        return -1;
+    }
     fcntl(D.lfd, F_SETFL, fcntl(D.lfd, F_GETFL) | O_NONBLOCK);
+    return 0;
+}
+
+/*
+ * Early in boot the network stack may not run yet: keep tracing and
+ * spooling, and try again every second (from the housekeeping step).
+ */
+static void try_listen(void)
+{
+    static int warned;
+
+    if (setup_listen() == 0) {
+        logv("listening on %s:%d", D.addr, D.port);
+    } else if (!warned) {
+        fprintf(stderr, "periscoped: cannot listen on %s:%d yet (%s), retrying every second\n",
+                D.addr, D.port, strerror(errno));
+        warned = 1;
+    }
+}
+
+/*
+ * -b: go to the background once the shared memory and the startup watches
+ * are in place, so that a boot script can start the services to trace on
+ * the next line. The parent exits only after the child has taken over as
+ * the daemon PID that lenses check.
+ */
+static void background(void)
+{
+    sigset_t set, old;
+    int sig = 0;
+    pid_t pid;
+
+    /* Signals, not a pipe: early in boot QNX has no pipe manager yet. */
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    sigaddset(&set, SIGCHLD);
+    sigprocmask(SIG_BLOCK, &set, &old);
+    pid = fork();
+    if (pid < 0)
+        die("fork");
+    if (pid > 0) {
+        sigwait(&set, &sig);
+        _exit(sig == SIGUSR1 ? 0 : 1);   /* SIGCHLD: the child died */
+    }
+    sigprocmask(SIG_SETMASK, &old, NULL);
+    setsid();
+    D.ctl->daemon_pid = (int32_t)getpid();
+    atomic_thread_fence(memory_order_release);
+    kill(getppid(), SIGUSR1);
 }
 
 static void drop_client(const char *why)
@@ -1006,7 +1063,7 @@ static void on_signal(int sig)
 #ifdef __USAGE
 %C - Periscope daemon: serves file-open events from the lens over PWP
 
-%C [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-f file] [-w name]... [-W name]... [-v]
+%C [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-f file] [-w name]... [-W name]... [-b] [-v]
 
 Options:
  -a addr     listen address (default 0.0.0.0)
@@ -1018,9 +1075,12 @@ Options:
              as file.1
  -w name     watch processes with this name from startup
  -W name     same, failures only
+ -b          go to the background once ready to trace (for boot scripts:
+             the next command already runs with the daemon in place)
  -v          log to stderr
 
-Start it before the processes to trace, and load the lens in them with
+If the network is not up yet, it traces anyway and starts listening as soon
+as it can. Start it before the processes to trace, and load the lens in them with
 LD_PRELOAD=/lib/libperiscope.so. Clients: the Periscope GUI, or pwpdump.
 #endif
 
@@ -1028,7 +1088,7 @@ static void usage(void)
 {
     fprintf(stderr,
         "usage: periscoped [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-f file]\n"
-        "                  [-w name]... [-W name]... [-v]\n"
+        "                  [-w name]... [-W name]... [-b] [-v]\n"
         "  -a addr     listen address (default 0.0.0.0)\n"
         "  -p port     listen port (default %d)\n"
         "  -k kb       default ring size per watched process (default %u)\n"
@@ -1036,6 +1096,7 @@ static void usage(void)
         "  -f file     keep them in this file instead of memory\n"
         "  -w name     watch processes with this name from startup\n"
         "  -W name     same, failures only\n"
+        "  -b          go to the background once ready to trace\n"
         "  -v          log to stderr\n",
         PWP_DEFAULT_PORT, PSC_RING_DEFAULT_KB);
     exit(2);
@@ -1054,7 +1115,7 @@ int main(int argc, char **argv)
     D.spool_fd = -1;
     strtab_init(&D.strs);
 
-    while ((opt = getopt(argc, argv, "a:p:k:s:f:w:W:vh")) != -1) {
+    while ((opt = getopt(argc, argv, "a:p:k:s:f:w:W:vbh")) != -1) {
         switch (opt) {
         case 'a': D.addr = optarg; break;
         case 'p': D.port = atoi(optarg); break;
@@ -1070,6 +1131,7 @@ int main(int argc, char **argv)
             }
             break;
         case 'v': D.verbose = 1; break;
+        case 'b': D.background = 1; break;
         default:  usage();
         }
     }
@@ -1086,8 +1148,10 @@ int main(int argc, char **argv)
     setup_shm();
     for (int i = 0; i < D.npresets; i++)
         set_watch(PSC_MATCH_NAME, 0, D.presets[i].name, D.presets[i].failures_only, 0);
-    setup_listen();
-    logv("listening on %s:%d", D.addr, D.port);
+    D.lfd = -1;
+    try_listen();
+    if (D.background)
+        background();
 
     next_housekeep = mono_ns() + HOUSEKEEP_NS;
     while (!g_stop) {
@@ -1112,6 +1176,8 @@ int main(int argc, char **argv)
 
         drain_all();
         if (mono_ns() >= next_housekeep) {
+            if (D.lfd < 0)
+                try_listen();
             reap();
             send_status();
             next_housekeep = mono_ns() + HOUSEKEEP_NS;

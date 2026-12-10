@@ -149,7 +149,15 @@ expect "$T/g.out" 'opener\[.*ENOENT' "file spool delivered on connect"
 expect_not "$T/h.out" 'opener\[' "spool file emptied once delivered"
 stop_daemon
 
-echo "6. shared memory released when the daemon stops"
+echo "6. -b returns once the daemon is ready (boot scripts)"
+"$B/periscoped" -b -a 127.0.0.1 -p "$PORT" -w opener 2>"$T/daemon.b.log"
+LD_PRELOAD=$LENS "$B/opener" "$T" 1 0   # no delay: must already be traced
+"$B/pwpdump" -p "$PORT" -v -t 1 >"$T/i.out" 2>"$T/i.err"
+DPID=$(sed -n 's/^hello: .*"pid":\([0-9]*\)}.*/\1/p' "$T/i.err")
+expect "$T/i.out" 'opener\[.*ENOENT' "process started right after -b is traced"
+[ -n "$DPID" ] && stop_daemon
+
+echo "7. shared memory released when the daemon stops"
 if [ "$(uname -s)" = QNX ]; then SHM=/dev/shmem/periscope; P=; else SHM=/dev/shm; P=periscope.; fi
 left=$(ls "$SHM" 2>/dev/null | grep -E "^${P}(ctl|reg|ring\.)" | tr '\n' ' ')
 [ -z "$left" ] && echo "  ok   nothing left in $SHM" || { echo "  FAIL left in $SHM: $left"; fail=1; }

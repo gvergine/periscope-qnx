@@ -76,7 +76,7 @@ Start the daemon before the processes you want to trace, then load the lens in o
 
 | Mode | How |
 | --- | --- |
-| System-wide | In the boot script: start `periscoped &`, then `export LD_PRELOAD=/lib/libperiscope.so` before the services you care about |
+| System-wide | In the boot script: start `periscoped -b`, then `export LD_PRELOAD=/lib/libperiscope.so` before the services you care about (see below) |
 | One program | `LD_PRELOAD=/lib/libperiscope.so ./myapp` |
 | One subtree | Export `LD_PRELOAD` only in the script that launches a group of services |
 
@@ -97,12 +97,29 @@ periscoped -W myservice -f /data/var/periscope/boot.pscap &
 pwpdump -r /data/var/periscope/boot.pscap
 ```
 
+### Tracing from boot
+
+To see what services open while the system starts, put `libperiscope.so` and `periscoped` in the IFS and start the daemon at the top of the IFS startup script, before anything else:
+
+```
+[+script] startup-script = {
+    ...
+    periscoped -b -W slogger2 -W devb-eide -W io-sock
+    LD_PRELOAD=/proc/boot/libperiscope.so
+    /proc/boot/startup.sh
+}
+```
+
+`-b` makes the daemon go to the background only once it is ready, so every service started after it is traced from its first open. The network stack does not run yet at that point: the daemon keeps tracing into its spool and starts listening as soon as `io-sock` is up. The first client to connect receives the whole boot trace. Setuid programs (such as `ping`) are never traced, because the runtime linker ignores `LD_PRELOAD` for them.
+
+`tools/vm/vm.sh -V boot test` builds a QEMU image set up this way, boots it and checks that every service has the lens and was traced.
+
 A lens loaded before the daemon was running stays dormant and re-attaches on its own: it checks every 64 calls, at most once every 2 seconds.
 
 ### Daemon options
 
 ```
-periscoped [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-f file] [-w name]... [-W name]... [-v]
+periscoped [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-f file] [-w name]... [-W name]... [-b] [-v]
 ```
 
 ### Security policy

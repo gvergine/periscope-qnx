@@ -76,6 +76,8 @@ The spool file is a capture (`PWP_CAPTURE_MAGIC`, a HELLO, then STRINGS before t
 
 `periscoped -w name` (or `-W name` for failures only) creates watches at startup, so early-boot processes are traced before any GUI connects.
 
+**Starting at boot**: with `-b` the daemon forks only after the shared memory and the startup watches are in place; the parent exits once the child has written its PID into the control block, so a boot script's next command already runs with the daemon in place. The two synchronise with signals, not a pipe: at the top of the IFS script QNX has no pipe manager yet. If the network stack is not running, the daemon traces and spools anyway and retries `listen` every second.
+
 `list_processes` reads each process's `/proc/<pid>/ctl` on QNX: `DCMD_PROC_INFO` for the parent PID, `DCMD_PROC_MAPINFO` then `DCMD_PROC_MAPDEBUG` on each ELF object to tell whether `libperiscope.so` is mapped (on Linux, `/proc/<pid>/stat` and `/proc/<pid>/maps`).
 
 ## Differences from the design draft
