@@ -172,6 +172,25 @@ static void on_signal(int sig)
     g_stop = 1;
 }
 
+/* Embedded with usemsg on QNX, so that `use pwpdump` works on the target. */
+#ifdef __USAGE
+%C - print Periscope file-open events from periscoped, strace style
+
+%C [-h host] [-p port] [-w name] [-W name] [-P pid] [-F] [-l] [-n count] [-t seconds] [-v]
+
+Options:
+ -h host   daemon address (default 127.0.0.1)
+ -p port   daemon port (default 7770)
+ -w name   watch processes with this name (repeatable)
+ -P pid    watch one process ID (repeatable)
+ -W name   watch this name, failures only
+ -F        failures only for the -w and -P watches
+ -l        list processes and exit
+ -n count  exit after this many events
+ -t secs   exit after this many seconds
+ -v        also print HELLO, REPLY and STATUS frames
+#endif
+
 static void usage(void)
 {
     fprintf(stderr,

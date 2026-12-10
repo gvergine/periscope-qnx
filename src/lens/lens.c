@@ -45,6 +45,19 @@
 
 #define EXPORT __attribute__((visibility("default")))
 
+/* Embedded with usemsg on QNX, so that `use libperiscope.so` works on the target. */
+#ifdef __USAGE
+%C - Periscope lens: records file opens for periscoped (preload library)
+
+LD_PRELOAD=/lib/libperiscope.so <program>
+
+Load it system-wide (export LD_PRELOAD in the boot script), for one program
+or for one subtree of services. It does nothing until periscoped runs and a
+client watches the process; then it records open, openat, creat, fopen,
+freopen, opendir, sopen and open_ext. Not loaded into setuid programs and
+statically linked programs.
+#endif
+
 /* Dormant retry policy: every RETRY_CALLS calls, at most once per RETRY_NS. */
 #ifndef PSC_RETRY_CALLS
 #define PSC_RETRY_CALLS 64u

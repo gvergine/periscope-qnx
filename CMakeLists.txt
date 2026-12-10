@@ -44,6 +44,20 @@ add_executable(pwpdump tools/pwpdump.c)
 target_include_directories(pwpdump PRIVATE include)
 target_link_libraries(pwpdump PRIVATE ${PERISCOPE_SOCKET_LIBS})
 
+# QNX: embed the __USAGE text of each source so that `use <binary>` works.
+if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
+    find_program(USEMSG usemsg HINTS $ENV{QNX_HOST}/usr/bin REQUIRED)
+    foreach(t_src periscope:src/lens/lens.c periscoped:src/daemon/periscoped.c
+                  pwpdump:tools/pwpdump.c)
+        string(REPLACE ":" ";" t_src ${t_src})
+        list(GET t_src 0 t)
+        list(GET t_src 1 src)
+        add_custom_command(TARGET ${t} POST_BUILD
+            COMMAND ${USEMSG} $<TARGET_FILE:${t}> ${CMAKE_CURRENT_SOURCE_DIR}/${src}
+            VERBATIM)
+    endforeach()
+endif()
+
 install(TARGETS periscope LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(TARGETS periscoped pwpdump RUNTIME DESTINATION ${CMAKE_INSTALL_SBINDIR})
 install(FILES include/pwp/pwp.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/pwp)

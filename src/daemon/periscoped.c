@@ -794,6 +794,25 @@ static void on_signal(int sig)
     g_stop = 1;
 }
 
+/* Embedded with usemsg on QNX, so that `use periscoped` works on the target. */
+#ifdef __USAGE
+%C - Periscope daemon: serves file-open events from the lens over PWP
+
+%C [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-w name]... [-W name]... [-v]
+
+Options:
+ -a addr     listen address (default 0.0.0.0)
+ -p port     listen port (default 7770)
+ -k kb       default ring size per watched process (default 128)
+ -s mb       events kept while no client is connected (default 8)
+ -w name     watch processes with this name from startup
+ -W name     same, failures only
+ -v          log to stderr
+
+Start it before the processes to trace, and load the lens in them with
+LD_PRELOAD=/lib/libperiscope.so. Clients: the Periscope GUI, or pwpdump.
+#endif
+
 static void usage(void)
 {
     fprintf(stderr,
