@@ -23,7 +23,7 @@ Unwatched processes pay almost nothing: one atomic load and compare per call. No
 
 ## Status
 
-Version 0.1, first cut. The code builds and its test suite passes on Linux, where it is exercised end to end (daemon, lens and client) in CI. **It has not yet been built or run on QNX**: expect a few compile fixes on the first QNX build, and see "First run on QNX" below.
+Version 0.1, first cut. It builds for QNX 8 x86_64 and aarch64le, and the end-to-end test (daemon, lens and client) passes on both, in QEMU images made with `mkqnximage`. The same test runs on Linux in CI.
 
 ## Build
 
@@ -45,6 +45,20 @@ This produces:
 | `pwpdump` | `sbin/` | Command-line client (also builds on Linux and macOS) |
 
 Periscope is distributed as source only. Build it with your own QNX SDP licence.
+
+### Testing on QEMU
+
+`tools/vm/vm.sh` builds a QNX 8 QEMU image with the SDP's `mkqnximage`, boots it with user-mode networking (no root or bridge setup needed) and runs the end-to-end test on it:
+
+```sh
+source ~/qnx800/qnxsdp-env.sh
+tools/vm/vm.sh create      # once; add -a aarch64le for the ARM image
+tools/vm/vm.sh start
+tools/vm/vm.sh test        # push binaries, run tests/e2e.sh on the target
+tools/vm/vm.sh stop
+```
+
+The VM's ssh is forwarded to `127.0.0.1:2222` and PWP to `127.0.0.1:7770`, so the GUI can connect to `127.0.0.1` while `periscoped` runs in the VM.
 
 ### Host build and tests (Linux)
 

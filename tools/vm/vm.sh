@@ -1,0 +1,143 @@
+#!/bin/sh
+# QNX 8 QEMU test VM for Periscope, built with mkqnximage from the SDP.
+#
+#   tools/vm/vm.sh [-a arch] create      build the image (once, or after changes)
+#   tools/vm/vm.sh [-a arch] start       boot it headless, wait for startup
+#   tools/vm/vm.sh [-a arch] stop
+#   tools/vm/vm.sh [-a arch] push        copy build/qnx-<arch> binaries to /data/psc
+#   tools/vm/vm.sh [-a arch] test        push, then run tests/e2e.sh on the target
+#   tools/vm/vm.sh [-a arch] console cmd type a line on the serial console
+#   tools/vm/vm.sh [-a arch] ssh [cmd]   run a command (or a shell) as root
+#
+# arch is x86_64 (default) or aarch64le. The VM uses QEMU user networking:
+# host 127.0.0.1:2222 -> guest ssh, 127.0.0.1:7770 -> guest PWP (x86_64);
+# aarch64le uses 2223 and 7771. Needs qnxsdp-env.sh sourced for create.
+#
+# Copyright 2026 Giovanni Vergine
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+
+ARCH=x86_64
+while getopts a: opt; do
+    case $opt in
+    a) ARCH=$OPTARG ;;
+    *) exit 2 ;;
+    esac
+done
+shift $((OPTIND - 1))
+
+TOP=$(cd "$(dirname "$0")/../.." && pwd)
+VM=$TOP/build/vm-$ARCH
+case $ARCH in
+x86_64)    SSH_PORT=2222; PWP_PORT=7770 ;;
+aarch64le) SSH_PORT=2223; PWP_PORT=7771 ;;
+*) echo "vm.sh: unknown arch $ARCH" >&2; exit 2 ;;
+esac
+
+ssh_vm() {
+    ssh -q -i "$VM/id_ed25519" -p "$SSH_PORT" -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 "$@"
+}
+
+running() {
+    [ -f "$VM/output/qemu.pid" ] && kill -0 "$(cat "$VM/output/qemu.pid")" 2>/dev/null
+}
+
+create() {
+    mkdir -p "$VM"
+    [ -f "$VM/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C periscope-vm -f "$VM/id_ed25519"
+    cd "$VM"
+    mkqnximage --noprompt --force --type=qemu --arch="$ARCH" --hostname=periscope \
+        --ssh-ident="$VM/id_ed25519.pub" --data-size=64 "$@" >/dev/null
+    # The SDP's OpenSSH needs sshd-auth, which mkqnximage's template does not
+    # put in the image: without it sshd starts but cannot serve a connection.
+    # Every forwarded connection also comes from the one QEMU NAT address, so
+    # per-source penalties are turned off.
+    if ! grep -q sshd-auth local/snippets/system_files.custom; then
+        echo 'bin/sshd-auth=usr/libexec/sshd-auth' >>local/snippets/system_files.custom
+        cat >>local/snippets/post_start.custom <<'EOF'
+
+# Periscope test VM: restart sshd with the sshd-auth path it needs.
+slay -f sshd
+/system/bin/sshd -f /system/etc/ssh/sshd_config -o SshdAuthPath=/system/bin/sshd-auth -o PerSourcePenalties=no
+EOF
+        mkqnximage --noprompt --build >/dev/null
+    fi
+    echo "vm.sh: image ready in $VM"
+}
+
+start() {
+    running && { echo "vm.sh: already running"; return; }
+    cd "$VM"
+    rm -f output/qemu.out
+    net="user,id=net0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22,hostfwd=tcp:127.0.0.1:$PWP_PORT-:7770"
+    # Serial console on a socket (for `console`), also logged to qemu.out.
+    rm -f output/console.sock
+    common="-m 1G -smp 2 -kernel output/ifs.bin -display none
+            -chardev socket,id=con0,path=output/console.sock,server=on,wait=off,logfile=output/qemu.out
+            -serial chardev:con0 -pidfile output/qemu.pid -daemonize -netdev $net
+            -object rng-random,filename=/dev/urandom,id=rng0"
+    if [ "$ARCH" = x86_64 ]; then
+        accel="-cpu max"
+        [ -w /dev/kvm ] && accel="-enable-kvm -cpu host"
+        # shellcheck disable=SC2086
+        qemu-system-x86_64 $common $accel \
+            -drive file=output/disk-qemu.vmdk,if=ide,id=drv0 \
+            -device virtio-net-pci,netdev=net0 -device virtio-rng-pci,rng=rng0
+    else
+        # mkqnximage uses virt-4.2, which QEMU 10 removed; any virt-N is fine.
+        machine=virt-4.2
+        qemu-system-aarch64 -machine help | grep -q '^virt-4.2 ' || machine=virt
+        # shellcheck disable=SC2086
+        qemu-system-aarch64 $common -machine $machine -cpu cortex-a57 \
+            -drive file=output/disk-qemu.vmdk,if=none,id=drv0 \
+            -device virtio-blk-device,drive=drv0 \
+            -device virtio-net-device,netdev=net0 -device virtio-rng-device,rng=rng0
+    fi
+    # Wait on the serial log, not on ssh: failed ssh attempts are penalised.
+    i=0
+    until grep -q 'Startup complete' output/qemu.out 2>/dev/null; do
+        i=$((i + 1))
+        [ $i -gt 300 ] && { echo "vm.sh: boot timed out, see $VM/output/qemu.out" >&2; exit 1; }
+        sleep 1
+    done
+    sleep 2 # post_start restarts sshd
+    echo "vm.sh: $ARCH VM up, ssh port $SSH_PORT, PWP port $PWP_PORT"
+}
+
+stop() {
+    running && kill "$(cat "$VM/output/qemu.pid")"
+    rm -f "$VM/output/qemu.pid"
+}
+
+push() {
+    B=$TOP/build/qnx-$ARCH
+    ssh_vm 'mkdir -p /data/psc'
+    tar -cf - -C "$B" libperiscope.so periscoped pwpdump opener -C "$TOP/tests" e2e.sh |
+        ssh_vm 'tar -C /data/psc -xf -'
+    echo "vm.sh: pushed to /data/psc"
+}
+
+# The host end-to-end test, run on the target against the pushed binaries.
+run_test() {
+    push
+    ssh_vm 'cd /data/psc && sh ./e2e.sh /data/psc'
+}
+
+# Type one command line on the serial console and print what follows.
+console() {
+    printf '%s\r' "$*" | socat -t 3 - "UNIX-CONNECT:$VM/output/console.sock"
+}
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+case $cmd in
+create) create "$@" ;;
+start)  start ;;
+stop)   stop ;;
+push)   push ;;
+test)   run_test ;;
+ssh)    ssh_vm "$@" ;;
+console) console "$@" ;;
+*)      sed -n '2,14p' "$0" >&2; exit 2 ;;
+esac

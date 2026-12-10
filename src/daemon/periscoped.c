@@ -492,7 +492,9 @@ static int read_proc_name(int pid, char *out, size_t outsz)
         buf[--n] = '\0';
     const char *base = strrchr(buf, '/');
     base = base ? base + 1 : buf;
-    snprintf(out, outsz, "%s", base);
+    n = (ssize_t)strnlen(base, outsz - 1);
+    memcpy(out, base, (size_t)n);
+    out[n] = '\0';
     return 0;
 }
 

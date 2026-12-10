@@ -8,6 +8,8 @@ Read `docs/DESIGN.md` first; `docs/pwp.md` is the wire protocol. The original de
 
 - Host (Linux): `cmake --preset host && cmake --build build/host && ctest --preset host`. Always run this after a change; the end-to-end test starts the daemon, preloads the lens into `tests/opener` and checks `pwpdump` output.
 - QNX: `source <sdp>/qnxsdp-env.sh`, then `cmake --preset qnx-x86_64` or `qnx-aarch64le`. QNX builds cannot run in GitHub's hosted CI (licensed SDP).
+- QNX on QEMU: `tools/vm/vm.sh create` once (mkqnximage image in `build/vm-x86_64`), then `vm.sh start` and `vm.sh test` after each QNX build; it pushes the binaries and runs `tests/e2e.sh` on the target. `-a aarch64le` for the ARM VM (emulated, slower). `vm.sh ssh <cmd>` runs commands as root; `vm.sh console <cmd>` types on the serial console when ssh is down (output lands in `build/vm-*/output/qemu.out`).
+- `tests/e2e.sh` runs under QNX's ksh as well as Linux sh: keep it POSIX (e.g. `${1+"$@"}`, not `"$@"`, under `set -u`).
 
 ## Rules
 
@@ -28,5 +30,5 @@ The first version was written without the SDP, so some choices were made to keep
 5. **Parent PIDs and "lens loaded"** from QNX `/proc` (`DCMD_PROC_INFO`, `DCMD_PROC_MAPDEBUG`) in `list_processes` and the events.
 6. **Shared-memory location**: check whether `/dev/shmem/periscope/` subdirectories work with `shm_open` on QNX 8; if so, follow the design.
 7. **Secpol snippet**: verify `secpol/periscoped.policy` with `secpolgenerate` on a real image.
-8. **Build on QNX** for x86_64 and aarch64le, test on QEMU, and fix whatever the first build finds.
+8. ~~**Build on QNX** for x86_64 and aarch64le, test on QEMU, and fix whatever the first build finds.~~ Done 2026-12-10: both build cleanly and pass `tests/e2e.sh` on QEMU.
 9. Update `docs/DESIGN.md` ("Differences from the design draft") as each item lands.

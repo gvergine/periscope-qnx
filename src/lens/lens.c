@@ -337,7 +337,7 @@ static int create_ring(struct psc_ctl *ctl, uint32_t kb)
         if (h != MAP_FAILED) {
             if (psc_ring_check(h, (size_t)st.st_size) == 0 && h->pid == g_pid) {
                 close(fd);
-                strncpy(h->name, g_name, PSC_NAME_MAX - 1);
+                memcpy(h->name, g_name, PSC_NAME_MAX); /* g_name is NUL-terminated */
                 h->ppid = (int32_t)getppid();
                 g_ring_size = (size_t)st.st_size;
                 atomic_store(&g_ring, h);

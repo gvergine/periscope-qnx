@@ -21,7 +21,7 @@ cleanup() {
 trap cleanup EXIT
 
 start_daemon() {
-    "$B/periscoped" -a 127.0.0.1 -p "$PORT" "$@" 2>"$T/daemon.log" &
+    "$B/periscoped" -a 127.0.0.1 -p "$PORT" ${1+"$@"} 2>"$T/daemon.log" &
     DPID=$!
     sleep 0.3
 }

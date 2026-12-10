@@ -50,6 +50,10 @@ install(FILES include/pwp/pwp.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/pwp)
 install(FILES docs/pwp.md README.md secpol/periscoped.policy
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/periscope)
 
+# Test program for tests/e2e.sh, which also runs on QNX targets (tools/vm/vm.sh test).
+add_executable(opener tests/opener.c)
+target_compile_options(opener PRIVATE -O0 -U_FORTIFY_SOURCE)
+
 if(PERISCOPE_BUILD_TESTS)
     enable_testing()
     find_package(Threads REQUIRED)
@@ -61,9 +65,6 @@ if(PERISCOPE_BUILD_TESTS)
     add_executable(test_util tests/test_util.c src/daemon/util.c)
     target_include_directories(test_util PRIVATE include src/daemon)
     add_test(NAME util COMMAND test_util)
-
-    add_executable(opener tests/opener.c)
-    target_compile_options(opener PRIVATE -O0 -U_FORTIFY_SOURCE)
 
     add_test(NAME end_to_end
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e.sh $<TARGET_FILE_DIR:periscoped>)
