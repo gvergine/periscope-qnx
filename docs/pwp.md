@@ -45,10 +45,10 @@ A COMMAND is a flat JSON object with a numeric `id` and a `cmd`. The REPLY echoe
 | `unwatch` | `match`, `value` as above | — |
 | `unwatch_all` | — | — |
 | `list_watches` | — | `watches`: `[{"match","value","failures_only","ring_kb"}]` |
-| `list_processes` | — | `processes`: `[{"pid","name","registered","watched"}]` |
+| `list_processes` | — | `processes`: `[{"pid","name","ppid","lens","registered","watched"}]` |
 | `ping` | — | — |
 
-`registered` means the process has a ring (it is or was watched with the lens loaded). A name watch matches the executable's base name exactly and also applies to processes that start later.
+`ppid` is the parent PID (0 if unknown). `lens` is `true` when `libperiscope.so` is mapped into the process, `false` when it is not, and `null` when the daemon may not read the process's mappings. On QNX both come from `/proc/<pid>/ctl` (`DCMD_PROC_INFO`, `DCMD_PROC_MAPINFO`, `DCMD_PROC_MAPDEBUG`). `registered` means the process has a ring (it is or was watched with the lens loaded). A name watch matches the executable's base name exactly and also applies to processes that start later.
 
 ## STRINGS payload
 
@@ -67,13 +67,15 @@ Ids are stable for the life of the daemon. Id 0 means "no string".
 | Size | Field |
 | --- | --- |
 | 4 | count |
-| 2 | record size in bytes (48 in version 1) |
-| 2 | record version (1) |
+| 2 | record size in bytes (52 in version 2, 48 in version 1) |
+| 2 | record version (2) |
 | count × record size | records |
 
 Readers use the record size to step, and ignore bytes beyond the fields they know, so later versions can append fields.
 
-### Event record, version 1 (48 bytes)
+### Event record, version 2 (52 bytes)
+
+Version 1 is the first 48 bytes; version 2 appends `ppid`.
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -89,6 +91,7 @@ Readers use the record size to step, and ignore bytes beyond the fields they kno
 | 36 | 4 | path string id |
 | 40 | 4 | process name string id |
 | 44 | 4 | errno name string id (`"EACCES"`), 0 if unknown |
+| 48 | 4 | parent PID when the process last exec'd, 0 if unknown (version 2) |
 
 Because errno values differ between operating systems, clients should show the errno **name** and keep the number as a detail.
 

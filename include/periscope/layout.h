@@ -35,6 +35,7 @@ extern "C" {
 #define PSC_SHM_DIR           "/dev/shm"
 #define PSC_RING_FILE_PREFIX  "periscope.ring."
 #endif
+#define PSC_LENS_SONAME       "libperiscope.so"
 #define PSC_CTL_NAME          PSC_SHM_PREFIX "ctl"
 #define PSC_REG_NAME          PSC_SHM_PREFIX "reg"
 #define PSC_RING_NAME_FMT     PSC_SHM_PREFIX "ring.%d"

@@ -76,12 +76,16 @@ static void test_json(void)
 static void test_events(void)
 {
     struct pwp_event e = { 1700000000123456789ll, 42, 3, PWP_EV_OPEN, PWP_CALL_OPENAT,
-                           -1, 13, PWP_O_RDWR | PWP_O_CREAT, 0644, 5, 6, 7 }, d;
-    uint8_t enc[PWP_EVENT_V1_SIZE];
+                           -1, 13, PWP_O_RDWR | PWP_O_CREAT, 0644, 5, 6, 7, 41 }, d;
+    uint8_t enc[PWP_EVENT_SIZE], enc2[PWP_EVENT_SIZE];
 
+    /* Compare encodings: the struct has tail padding. */
     pwp_put_event(enc, &e);
-    pwp_get_event(enc, &d);
-    CHECK(memcmp(&e, &d, sizeof e) == 0);
+    pwp_get_event(enc, PWP_EVENT_SIZE, &d);
+    pwp_put_event(enc2, &d);
+    CHECK(memcmp(enc, enc2, sizeof enc) == 0 && d.ppid == 41 && d.t_ns == e.t_ns);
+    pwp_get_event(enc, PWP_EVENT_V1_SIZE, &d);   /* a v1 record has no ppid */
+    CHECK(d.ppid == 0 && d.err_name_id == 7);
     CHECK(strcmp(errno_name(EACCES), "EACCES") == 0);
     CHECK(errno_name(0) == NULL);
 }

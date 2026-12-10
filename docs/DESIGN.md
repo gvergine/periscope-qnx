@@ -74,13 +74,14 @@ Tested in `tests/test_ring.c`: wrap-around with PAD records, drops when full, an
 
 `periscoped -w name` (or `-W name` for failures only) creates watches at startup, so early-boot processes are traced before any GUI connects.
 
+`list_processes` reads each process's `/proc/<pid>/ctl` on QNX: `DCMD_PROC_INFO` for the parent PID, `DCMD_PROC_MAPINFO` then `DCMD_PROC_MAPDEBUG` on each ELF object to tell whether `libperiscope.so` is mapped (on Linux, `/proc/<pid>/stat` and `/proc/<pid>/maps`).
+
 ## Differences from the design draft
 
 | Draft | As built | Why |
 | --- | --- | --- |
 | Spool in a local file | Spool in memory, bounded by `-s` | Simpler; enough for early-boot captures |
-| Daemon adds parent PIDs from `/proc` | The lens writes its parent PID into the ring header; not yet sent over PWP | Avoids `/proc` lookups per process |
-| `list_processes` tells whether the lens is loaded | Reports `registered` (has a ring) and `watched` | Detecting a loaded library from outside needs QNX-specific `/proc` calls |
+| Daemon adds parent PIDs to events from `/proc` | The lens writes `getppid()` into its ring header at each exec; the daemon sends it in every event (record version 2) | Same value without a `/proc` lookup per process; `list_processes` does use `/proc` |
 | Commands `set_filter`, `fetch_spool` | `watch` takes `failures_only`; the spool is sent automatically on connect | Fewer commands |
 | Event record: path id only | Also process-name id and errno-name id | Clients need no per-OS errno tables |
 | Raw `O_*` flags | Portable `PWP_O_*` flags | QNX and Linux use different values |

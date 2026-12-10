@@ -112,7 +112,7 @@ static void on_events(const uint8_t *p, uint32_t len, long max)
 
         if (off + rsize > len)
             return;
-        pwp_get_event(p + off, &e);
+        pwp_get_event(p + off, rsize, &e);
         secs = (time_t)(e.t_ns / 1000000000ll);
         localtime_r(&secs, &tm);
         strftime(tbuf, sizeof tbuf, "%H:%M:%S", &tm);
@@ -124,6 +124,8 @@ static void on_events(const uint8_t *p, uint32_t len, long max)
                str(e.path_id), fl, e.result);
         if (e.result < 0)
             printf(" %s (%d)", e.err_name_id ? str(e.err_name_id) : "errno", e.err);
+        if (g_verbose && e.ppid)
+            printf(" [ppid %d]", e.ppid);
         putchar('\n');
         g_events++;
         if (max > 0 && g_events >= max) {
@@ -188,7 +190,7 @@ Options:
  -l        list processes and exit
  -n count  exit after this many events
  -t secs   exit after this many seconds
- -v        also print HELLO, REPLY and STATUS frames
+ -v        also print HELLO, REPLY and STATUS frames, and parent PIDs
 #endif
 
 static void usage(void)
@@ -203,7 +205,7 @@ static void usage(void)
         "  -l        list processes and exit\n"
         "  -n count  exit after this many events\n"
         "  -t secs   exit after this many seconds\n"
-        "  -v        also print HELLO, REPLY and STATUS frames\n");
+        "  -v        also print HELLO, REPLY and STATUS frames, and parent PIDs\n");
     exit(2);
 }
 

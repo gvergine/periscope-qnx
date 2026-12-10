@@ -23,7 +23,9 @@
 #include <time.h>
 #include <unistd.h>
 #ifdef __QNXNTO__
+#include <devctl.h>
 #include <sys/neutrino.h>
+#include <sys/procfs.h>
 #include <sys/syspage.h>
 #endif
 
@@ -293,7 +295,7 @@ static void on_record(const struct psc_rec *rec, uint32_t size, void *ud)
     const struct ring_slot *s = ud;
     const struct psc_rec_open *r = (const struct psc_rec_open *)rec;
     struct pwp_event e;
-    uint8_t enc[PWP_EVENT_V1_SIZE];
+    uint8_t enc[PWP_EVENT_SIZE];
     const char *en;
 
     if (rec->type != PSC_REC_OPEN || size < sizeof *r ||
@@ -312,6 +314,7 @@ static void on_record(const struct psc_rec *rec, uint32_t size, void *ud)
     e.mode = r->mode;
     e.path_id = strtab_intern(&D.strs, r->path, r->path_len);
     e.name_id = s->name_id;
+    e.ppid = s->h->ppid;   /* the lens sets it on every exec */
     en = r->err ? errno_name(r->err) : NULL;
     e.err_name_id = en ? strtab_intern(&D.strs, en, strlen(en)) : 0;
 
@@ -449,7 +452,7 @@ static void flush_pending(void)
     payload = PWP_EVENTS_HEADER + (uint32_t)D.pending.len;
     pwp_put_header(hdr, PWP_EVENTS, payload);
     pwp_put_u32(hdr + PWP_HEADER_SIZE, D.npending);
-    pwp_put_u16(hdr + PWP_HEADER_SIZE + 4, PWP_EVENT_V1_SIZE);
+    pwp_put_u16(hdr + PWP_HEADER_SIZE + 4, PWP_EVENT_SIZE);
     pwp_put_u16(hdr + PWP_HEADER_SIZE + 6, PWP_EVENT_VERSION);
 
     if (client_ready()) {
@@ -545,6 +548,81 @@ static int read_proc_name(int pid, char *out, size_t outsz)
     return 0;
 }
 
+/*
+ * Parent PID and whether the lens is mapped into a process, from /proc.
+ * *lens is -1 when the mappings cannot be read (permissions).
+ */
+#ifdef __QNXNTO__
+static void proc_details(int pid, int32_t *ppid, int *lens)
+{
+    char path[64];
+    procfs_info info;
+    procfs_mapinfo *maps = NULL;
+    struct {
+        procfs_debuginfo info;
+        char buf[PATH_MAX];
+    } dbg;
+    int fd, n = 0;
+
+    *ppid = 0;
+    *lens = -1;
+    snprintf(path, sizeof path, "/proc/%d/ctl", pid);
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return;
+    if (devctl(fd, DCMD_PROC_INFO, &info, sizeof info, NULL) == EOK)
+        *ppid = info.parent;
+    /* Count the mappings, fetch them, then name each ELF object once. */
+    if (devctl(fd, DCMD_PROC_MAPINFO, NULL, 0, &n) == EOK && n > 0 &&
+        (maps = malloc((size_t)n * sizeof *maps)) != NULL &&
+        devctl(fd, DCMD_PROC_MAPINFO, maps, (size_t)n * sizeof *maps, &n) == EOK) {
+        *lens = 0;
+        for (int i = 0; i < n && !*lens; i++) {
+            const char *base;
+
+            if (!(maps[i].flags & MAP_ELF) || maps[i].offset != 0)
+                continue;
+            memset(&dbg, 0, sizeof dbg);
+            dbg.info.vaddr = maps[i].vaddr;
+            if (devctl(fd, DCMD_PROC_MAPDEBUG, &dbg, sizeof dbg, NULL) != EOK)
+                continue;
+            base = strrchr(dbg.info.path, '/');
+            base = base ? base + 1 : dbg.info.path;
+            *lens = strcmp(base, PSC_LENS_SONAME) == 0;
+        }
+    }
+    free(maps);
+    close(fd);
+}
+#else
+static void proc_details(int pid, int32_t *ppid, int *lens)
+{
+    char path[64], line[512];
+    FILE *f;
+
+    *ppid = 0;
+    *lens = -1;
+    snprintf(path, sizeof path, "/proc/%d/stat", pid);
+    if ((f = fopen(path, "r")) != NULL) {
+        /* "pid (comm) state ppid ...": comm may hold spaces and ')' */
+        if (fgets(line, sizeof line, f)) {
+            char *p = strrchr(line, ')');
+            int pp;
+            if (p && sscanf(p + 1, " %*c %d", &pp) == 1)
+                *ppid = pp;
+        }
+        fclose(f);
+    }
+    snprintf(path, sizeof path, "/proc/%d/maps", pid);
+    if ((f = fopen(path, "r")) != NULL) {
+        *lens = 0;
+        while (!*lens && fgets(line, sizeof line, f))
+            *lens = strstr(line, "/" PSC_LENS_SONAME) != NULL;
+        fclose(f);
+    }
+}
+#endif
+
 static int registered(int pid)
 {
     for (int i = 0; i < PSC_REG_SLOTS; i++)
@@ -575,12 +653,16 @@ static void reply_processes(struct buf *j)
         char *end;
         long pid = strtol(de->d_name, &end, 10);
         char name[PSC_NAME_MAX];
+        int32_t ppid;
+        int lens;
 
         if (*end || pid <= 0 || read_proc_name((int)pid, name, sizeof name) != 0)
             continue;
         buf_printf(j, "%s{\"pid\":%ld,\"name\":", first ? "" : ",", pid);
         buf_json_str(j, name);
-        buf_printf(j, ",\"registered\":%s,\"watched\":%s}",
+        proc_details((int)pid, &ppid, &lens);
+        buf_printf(j, ",\"ppid\":%d,\"lens\":%s,\"registered\":%s,\"watched\":%s}",
+                   (int)ppid, lens < 0 ? "null" : lens ? "true" : "false",
                    registered((int)pid) ? "true" : "false",
                    watched_by_table((int)pid, name) ? "true" : "false");
         first = 0;

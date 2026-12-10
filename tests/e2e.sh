@@ -94,8 +94,12 @@ LD_PRELOAD=$LENS "$B/opener" "$T" 400 10 &
 APP=$!
 sleep 0.5
 start_daemon -w opener
-"$B/pwpdump" -p "$PORT" -t 4 >"$T/c.out"
+"$B/pwpdump" -p "$PORT" -l -t 1 | tr '{' '\n' >"$T/list.out"
+"$B/pwpdump" -p "$PORT" -v -t 3 >"$T/c.out"
 wait "$APP"
+expect "$T/list.out" "\"pid\":$APP,\"name\":\"opener\",\"ppid\":$$,\"lens\":true" "list_processes: parent PID, lens loaded"
+expect "$T/list.out" "\"pid\":$DPID,\"name\":\"periscoped\",\"ppid\":$$,\"lens\":false" "list_processes: lens not loaded"
+expect "$T/c.out" "opener\\[$APP/.*\\[ppid $$\\]" "parent PID in events"
 expect "$T/c.out" 'opener\[' "events after the lens re-attached"
 expect "$T/c.out" 'ENOENT' "failures seen after re-attach"
 

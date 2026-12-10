@@ -76,7 +76,9 @@ enum pwp_call {
  */
 #define PWP_EVENTS_HEADER    8
 #define PWP_EVENT_V1_SIZE    48
-#define PWP_EVENT_VERSION    1
+#define PWP_EVENT_V2_SIZE    52   /* v2 appends ppid */
+#define PWP_EVENT_SIZE       PWP_EVENT_V2_SIZE
+#define PWP_EVENT_VERSION    2
 
 struct pwp_event {
     int64_t  t_ns;        /* wall clock, ns since the Unix epoch */
@@ -91,6 +93,7 @@ struct pwp_event {
     uint32_t path_id;     /* string id of the path */
     uint32_t name_id;     /* string id of the process name */
     uint32_t err_name_id; /* string id of the errno name ("EACCES"), 0 if none */
+    int32_t  ppid;        /* v2: parent PID, 0 if unknown or from a v1 record */
 };
 
 /*
@@ -163,9 +166,11 @@ static inline void pwp_put_event(uint8_t *p, const struct pwp_event *e)
     pwp_put_u32(p + 36, e->path_id);
     pwp_put_u32(p + 40, e->name_id);
     pwp_put_u32(p + 44, e->err_name_id);
+    pwp_put_u32(p + 48, (uint32_t)e->ppid);
 }
 
-static inline void pwp_get_event(const uint8_t *p, struct pwp_event *e)
+/* Decode one record of `size` bytes (the EVENTS header's record size). */
+static inline void pwp_get_event(const uint8_t *p, uint16_t size, struct pwp_event *e)
 {
     e->t_ns = (int64_t)pwp_get_u64(p + 0);
     e->pid = (int32_t)pwp_get_u32(p + 8);
@@ -179,6 +184,7 @@ static inline void pwp_get_event(const uint8_t *p, struct pwp_event *e)
     e->path_id = pwp_get_u32(p + 36);
     e->name_id = pwp_get_u32(p + 40);
     e->err_name_id = pwp_get_u32(p + 44);
+    e->ppid = size >= PWP_EVENT_V2_SIZE ? (int32_t)pwp_get_u32(p + 48) : 0;
 }
 
 static inline const char *pwp_call_name(uint16_t call)
