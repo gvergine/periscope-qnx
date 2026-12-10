@@ -11,11 +11,11 @@ Inspect the file opens of a live QNX 8 system from a desktop GUI, at near-zero c
 ```
 QNX target                                                     developer PC
 
-process + lens ──record──► /periscope.ring.<pid> ──drain──┐
-process + lens ──record──► /periscope.ring.<pid> ──drain──┤
+process + lens ──record──► /periscope/ring.<pid> ──drain──┐
+process + lens ──record──► /periscope/ring.<pid> ──drain──┤
       ▲                                                   ▼
-      └──read── /periscope.ctl ◄──watch table──── periscoped ◄──PWP, TCP 7770──► Periscope GUI
-                /periscope.reg ◄──claim a slot                                    or pwpdump
+      └──read── /periscope/ctl ◄──watch table──── periscoped ◄──PWP, TCP 7770──► Periscope GUI
+                /periscope/reg ◄──claim a slot                                    or pwpdump
 ```
 
 | Part | Source | What it does |
@@ -31,11 +31,13 @@ process + lens ──record──► /periscope.ring.<pid> ──drain──┤
 
 | Object | Writer | Readers | Contents |
 | --- | --- | --- | --- |
-| `/periscope.ctl` | daemon | every lens (read-only) | magic, layout version, generation, daemon PID, default ring size, 64 watch entries |
-| `/periscope.reg` | each lens (one slot) | daemon | 1024 PID slots, claimed with compare-and-swap |
-| `/periscope.ring.<pid>` | that process's threads | daemon | ring header + data area |
+| `/periscope/ctl` | daemon | every lens (read-only) | magic, layout version, generation, daemon PID, default ring size, 64 watch entries |
+| `/periscope/reg` | each lens (one slot) | daemon | 1024 PID slots, claimed with compare-and-swap |
+| `/periscope/ring.<pid>` | that process's threads | daemon | ring header + data area |
 
-On QNX these appear under `/dev/shmem`, on Linux under `/dev/shm`.
+On QNX these appear under `/dev/shmem/periscope/`; procnto creates the directory when the first object is made. glibc's `shm_open` rejects names with an inner `/`, so on Linux the names are flat (`/periscope.ctl`, `/periscope.reg`, `/periscope.ring.<pid>`) and appear in `/dev/shm`. `layout.h` picks the names.
+
+**Stale rings**: the daemon releases a ring when its process exits. A process that outlives the daemon keeps its ring (its lens reuses it on re-attach), so on start and on exit the daemon also removes every ring whose process is gone.
 
 **Watch table updates** work like a seqlock: the daemon makes `generation` odd, edits, then makes it even. A lens copies the table only while `generation` is even and unchanged across the copy.
 
@@ -76,7 +78,6 @@ Tested in `tests/test_ring.c`: wrap-around with PAD records, drops when full, an
 
 | Draft | As built | Why |
 | --- | --- | --- |
-| Objects under `/dev/shmem/periscope/` | Flat names `/periscope.ctl`, `/periscope.reg`, `/periscope.ring.<pid>` | `shm_open` names with subdirectories are not portable |
 | Timestamps from `ClockCycles()` | `CLOCK_MONOTONIC`, converted to wall time by the daemon | Same code on QNX and Linux; ordering is preserved |
 | Spool in a local file | Spool in memory, bounded by `-s` | Simpler; enough for early-boot captures |
 | Daemon adds parent PIDs from `/proc` | The lens writes its parent PID into the ring header; not yet sent over PWP | Avoids `/proc` lookups per process |

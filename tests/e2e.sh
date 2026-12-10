@@ -106,6 +106,11 @@ sleep 0.3
 expect "$T/d.out" 'opener\[' "spooled events delivered on connect"
 stop_daemon
 
+echo "5. shared memory released when the daemon stops"
+if [ "$(uname -s)" = QNX ]; then SHM=/dev/shmem/periscope; P=; else SHM=/dev/shm; P=periscope.; fi
+left=$(ls "$SHM" 2>/dev/null | grep -E "^${P}(ctl|reg|ring\.)" | tr '\n' ' ')
+[ -z "$left" ] && echo "  ok   nothing left in $SHM" || { echo "  FAIL left in $SHM: $left"; fail=1; }
+
 if [ "$fail" -ne 0 ]; then
     echo "daemon log:"; cat "$T/daemon.log"
     echo "e2e: FAILED"

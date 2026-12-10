@@ -7,11 +7,13 @@
  * Three kinds of shared-memory objects connect the lens (libperiscope.so,
  * loaded into every traced process) and the daemon (periscoped):
  *
- *   /periscope.ctl         control block: daemon writes, every lens reads
- *   /periscope.reg         registration table: each lens claims one PID slot
- *   /periscope.ring.<pid>  one ring buffer per watched process
+ *   /periscope/ctl         control block: daemon writes, every lens reads
+ *   /periscope/reg         registration table: each lens claims one PID slot
+ *   /periscope/ring.<pid>  one ring buffer per watched process
  *
- * On QNX they appear under /dev/shmem, on Linux under /dev/shm.
+ * On QNX they appear under /dev/shmem/periscope/ (procnto creates the
+ * directory). glibc's shm_open rejects names with an inner '/', so on Linux
+ * the names are flat (/periscope.ctl, ...) and appear in /dev/shm.
  * Debug builds only: the registration table and rings are world-writable.
  */
 #ifndef PERISCOPE_LAYOUT_H
@@ -24,14 +26,23 @@
 extern "C" {
 #endif
 
-#define PSC_CTL_NAME          "/periscope.ctl"
-#define PSC_REG_NAME          "/periscope.reg"
-#define PSC_RING_NAME_FMT     "/periscope.ring.%d"
+#ifdef __QNXNTO__
+#define PSC_SHM_PREFIX        "/periscope/"
+#define PSC_SHM_DIR           "/dev/shmem/periscope"
+#define PSC_RING_FILE_PREFIX  "ring."            /* entries of PSC_SHM_DIR */
+#else
+#define PSC_SHM_PREFIX        "/periscope."
+#define PSC_SHM_DIR           "/dev/shm"
+#define PSC_RING_FILE_PREFIX  "periscope.ring."
+#endif
+#define PSC_CTL_NAME          PSC_SHM_PREFIX "ctl"
+#define PSC_REG_NAME          PSC_SHM_PREFIX "reg"
+#define PSC_RING_NAME_FMT     PSC_SHM_PREFIX "ring.%d"
 
 #define PSC_CTL_MAGIC         0x4c544350u /* "PCTL" */
 #define PSC_REG_MAGIC         0x47455250u /* "PREG" */
 #define PSC_RING_MAGIC        0x474e5250u /* "PRNG" */
-#define PSC_LAYOUT_VERSION    1u
+#define PSC_LAYOUT_VERSION    2u
 
 #define PSC_MAX_WATCH         64
 #define PSC_NAME_MAX          64

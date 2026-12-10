@@ -155,9 +155,38 @@ static void *create_shm(const char *name, size_t size, mode_t mode)
     return p;
 }
 
+/*
+ * Remove the rings of processes that are gone. The daemon releases a ring
+ * when its process exits, but not one whose process outlived the daemon.
+ * Rings of live processes stay: their lens reuses them on re-attach.
+ */
+static void sweep_rings(void)
+{
+    const size_t plen = strlen(PSC_RING_FILE_PREFIX);
+    DIR *d = opendir(PSC_SHM_DIR);
+    struct dirent *de;
+
+    while (d && (de = readdir(d)) != NULL) {
+        char name[64], *end;
+        long pid;
+
+        if (strncmp(de->d_name, PSC_RING_FILE_PREFIX, plen) != 0)
+            continue;
+        pid = strtol(de->d_name + plen, &end, 10);
+        if (*end || pid <= 0 || pid_alive((int32_t)pid))
+            continue;
+        snprintf(name, sizeof name, PSC_RING_NAME_FMT, (int)pid);
+        if (shm_unlink(name) == 0)
+            logv("stale ring of process %ld removed", pid);
+    }
+    if (d)
+        closedir(d);
+}
+
 static void setup_shm(void)
 {
     retire_old_ctl();
+    sweep_rings();
 
     D.reg = create_shm(PSC_REG_NAME, sizeof *D.reg, 0666);
     D.reg->version = PSC_LAYOUT_VERSION;
@@ -181,6 +210,7 @@ static void teardown_shm(void)
             munmap(D.slots[i].h, D.slots[i].size);
     shm_unlink(PSC_CTL_NAME);
     shm_unlink(PSC_REG_NAME);
+    sweep_rings();
 }
 
 /* Seqlock-style edit of the watch table. */

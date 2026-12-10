@@ -28,7 +28,7 @@ The first version was written without the SDP, so some choices were made to keep
 3. ~~**Catch every open**: run the spike from the README. If libc paths bypass the public wrappers, also wrap libc's lower-level connect function.~~ Done 2026-12-10: libc's internal opens go through the PLT; added `sopen` and `open_ext` wrappers instead (DESIGN.md, "Which opens the lens sees").
 4. **Spool to a bounded file** for early boot, as in the design, instead of memory only.
 5. **Parent PIDs and "lens loaded"** from QNX `/proc` (`DCMD_PROC_INFO`, `DCMD_PROC_MAPDEBUG`) in `list_processes` and the events.
-6. **Shared-memory location**: check whether `/dev/shmem/periscope/` subdirectories work with `shm_open` on QNX 8; if so, follow the design.
+6. ~~**Shared-memory location**: check whether `/dev/shmem/periscope/` subdirectories work with `shm_open` on QNX 8; if so, follow the design.~~ Done 2026-12-10: they work; Linux keeps flat names.
 7. **Secpol snippet**: verify `secpol/periscoped.policy` with `secpolgenerate` on a real image.
 8. ~~**Build on QNX** for x86_64 and aarch64le, test on QEMU, and fix whatever the first build finds.~~ Done 2026-12-10: both build cleanly and pass `tests/e2e.sh` on QEMU.
 9. Update `docs/DESIGN.md` ("Differences from the design draft") as each item lands.
