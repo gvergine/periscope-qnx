@@ -4,10 +4,12 @@
  * Copyright 2026 Giovanni Vergine
  * SPDX-License-Identifier: Apache-2.0
  *
- * Runs on the target or on any POSIX host. Example:
+ * Runs on the target or on any POSIX host. Examples:
  *   pwpdump -h 10.0.2.15 -w myservice -F
+ *   pwpdump -r /data/boot.pscap          (a capture or periscoped -f spool)
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
 #include <signal.h>
@@ -179,6 +181,7 @@ static void on_signal(int sig)
 %C - print Periscope file-open events from periscoped, strace style
 
 %C [-h host] [-p port] [-w name] [-W name] [-P pid] [-F] [-l] [-n count] [-t seconds] [-v]
+%C -r file [-n count] [-v]
 
 Options:
  -h host   daemon address (default 127.0.0.1)
@@ -191,6 +194,7 @@ Options:
  -n count  exit after this many events
  -t secs   exit after this many seconds
  -v        also print HELLO, REPLY and STATUS frames, and parent PIDs
+ -r file   print a capture file (.pscap, or a periscoped -f spool) and exit
 #endif
 
 static void usage(void)
@@ -198,6 +202,7 @@ static void usage(void)
     fprintf(stderr,
         "usage: pwpdump [-h host] [-p port] [-w name] [-W name] [-P pid] [-F]\n"
         "               [-l] [-n count] [-t seconds] [-v]\n"
+        "       pwpdump -r file [-n count] [-v]\n"
         "  -w name   watch processes with this name (repeatable)\n"
         "  -P pid    watch one process ID (repeatable)\n"
         "  -W name   watch this name, failures only\n"
@@ -205,13 +210,14 @@ static void usage(void)
         "  -l        list processes and exit\n"
         "  -n count  exit after this many events\n"
         "  -t secs   exit after this many seconds\n"
-        "  -v        also print HELLO, REPLY and STATUS frames, and parent PIDs\n");
+        "  -v        also print HELLO, REPLY and STATUS frames, and parent PIDs\n"
+        "  -r file   print a capture file (.pscap, or a periscoped -f spool)\n");
     exit(2);
 }
 
 int main(int argc, char **argv)
 {
-    const char *host = "127.0.0.1", *port = "7770";
+    const char *host = "127.0.0.1", *port = "7770", *capture = NULL;
     const char *watch_names[32], *watch_pids[32], *fail_names[32];
     int nw = 0, np = 0, nf = 0, list = 0, fo = 0, opt, fd, cmd_id = 1;
     long max = 0, secs = 0;
@@ -220,7 +226,7 @@ int main(int argc, char **argv)
     time_t deadline;
     char json[512];
 
-    while ((opt = getopt(argc, argv, "h:p:w:W:P:Fln:t:v")) != -1) {
+    while ((opt = getopt(argc, argv, "h:p:w:W:P:Fln:t:vr:")) != -1) {
         switch (opt) {
         case 'h': host = optarg; break;
         case 'p': port = optarg; break;
@@ -232,6 +238,7 @@ int main(int argc, char **argv)
         case 'n': max = atol(optarg); break;
         case 't': secs = atol(optarg); break;
         case 'v': g_verbose = 1; break;
+        case 'r': capture = optarg; break;
         default:  usage();
         }
     }
@@ -240,12 +247,27 @@ int main(int argc, char **argv)
     signal(SIGTERM, on_signal);
     signal(SIGPIPE, SIG_IGN);
 
-    fd = connect_to(host, port);
-    if (fd < 0) {
-        fprintf(stderr, "pwpdump: cannot connect to %s:%s: %s\n", host, port, strerror(errno));
-        return 1;
+    if (capture) {
+        char magic[PWP_CAPTURE_MAGIC_LEN];
+        fd = open(capture, O_RDONLY);
+        if (fd < 0) {
+            fprintf(stderr, "pwpdump: %s: %s\n", capture, strerror(errno));
+            return 1;
+        }
+        if (read(fd, magic, sizeof magic) != (ssize_t)sizeof magic ||
+            memcmp(magic, PWP_CAPTURE_MAGIC, sizeof magic) != 0) {
+            fprintf(stderr, "pwpdump: %s: not a Periscope capture\n", capture);
+            return 1;
+        }
+        nw = nf = np = list = 0; /* nothing to send */
+    } else {
+        fd = connect_to(host, port);
+        if (fd < 0) {
+            fprintf(stderr, "pwpdump: cannot connect to %s:%s: %s\n", host, port, strerror(errno));
+            return 1;
+        }
+        send_frame(fd, PWP_HELLO, "{\"proto\":1,\"client\":\"pwpdump\"}");
     }
-    send_frame(fd, PWP_HELLO, "{\"proto\":1,\"client\":\"pwpdump\"}");
     if (list) {
         send_frame(fd, PWP_COMMAND, "{\"id\":1,\"cmd\":\"list_processes\"}");
     }
@@ -287,7 +309,10 @@ int main(int argc, char **argv)
         }
         ssize_t n = read(fd, buf + blen, bcap - blen);
         if (n <= 0) {
-            fprintf(stderr, "pwpdump: connection closed\n");
+            if (!capture)
+                fprintf(stderr, "pwpdump: connection closed\n");
+            else if (blen)
+                fprintf(stderr, "pwpdump: %s: truncated frame at the end\n", capture);
             break;
         }
         blen += (size_t)n;

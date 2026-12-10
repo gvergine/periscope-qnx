@@ -89,14 +89,20 @@ pwpdump -h <target-ip> -P 4100          # one PID
 pwpdump -h <target-ip> -l               # list processes
 ```
 
-To catch processes that start before any client connects, give the daemon watches up front: `periscoped -W myservice &`. Events are kept in memory (8 MB by default, `-s`) until a client connects.
+To catch processes that start before any client connects, give the daemon watches up front: `periscoped -W myservice &`. Events are kept in memory (8 MB by default, `-s`) until a client connects. With `-f file` they go to a file instead: a self-contained capture you can read on the target with `pwpdump -r file`, or copy off and open in the GUI, even if no client ever connected. A previous run's file is kept as `file.1`, so a boot trace survives a reboot:
+
+```sh
+periscoped -W myservice -f /data/var/periscope/boot.pscap &
+...
+pwpdump -r /data/var/periscope/boot.pscap
+```
 
 A lens loaded before the daemon was running stays dormant and re-attaches on its own: it checks every 64 calls, at most once every 2 seconds.
 
 ### Daemon options
 
 ```
-periscoped [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-w name]... [-W name]... [-v]
+periscoped [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-f file] [-w name]... [-W name]... [-v]
 ```
 
 ### Security policy

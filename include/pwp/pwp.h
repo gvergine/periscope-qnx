@@ -24,6 +24,14 @@ extern "C" {
 #define PWP_HEADER_SIZE      8
 #define PWP_MAX_PAYLOAD      (16u * 1024u * 1024u)
 
+/*
+ * Capture files (.pscap): these 8 bytes, then HELLO, STRINGS and EVENTS
+ * frames as a daemon sends them. A HELLO starts a new string-id stream.
+ * periscoped -f writes its spool in this format; the GUI saves and opens it.
+ */
+#define PWP_CAPTURE_MAGIC     "PSCAP1\n"   /* 7 chars + the NUL = 8 bytes */
+#define PWP_CAPTURE_MAGIC_LEN 8
+
 /* Frame types. Unknown types must be skipped by length. */
 enum pwp_frame_type {
     PWP_HELLO   = 1, /* both ways, JSON */

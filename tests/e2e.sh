@@ -12,6 +12,7 @@ LENS=$B/libperiscope.so
 PORT=$((17000 + $$ % 1000))
 T=$(mktemp -d)
 DPID=
+NSTART=0
 fail=0
 
 cleanup() {
@@ -21,9 +22,17 @@ cleanup() {
 trap cleanup EXIT
 
 start_daemon() {
-    "$B/periscoped" -a 127.0.0.1 -p "$PORT" ${1+"$@"} 2>"$T/daemon.log" &
+    NSTART=$((NSTART + 1))
+    LOG=$T/daemon.$NSTART.log
+    "$B/periscoped" -v -a 127.0.0.1 -p "$PORT" ${1+"$@"} 2>"$LOG" &
     DPID=$!
-    sleep 0.3
+    # Wait until it listens: a fixed delay is too short on emulated targets.
+    i=0
+    until grep -q "listening on" "$LOG"; do
+        i=$((i + 1))
+        [ $i -gt 100 ] && { echo "  FAIL daemon did not start"; fail=1; break; }
+        sleep 0.1
+    done
 }
 
 stop_daemon() {
@@ -110,13 +119,31 @@ sleep 0.3
 expect "$T/d.out" 'opener\[' "spooled events delivered on connect"
 stop_daemon
 
-echo "5. shared memory released when the daemon stops"
+echo "5. spool to a file (-f)"
+start_daemon -w opener -f "$T/spool.pscap"
+LD_PRELOAD=$LENS "$B/opener" "$T" 1 0
+sleep 0.3
+stop_daemon
+"$B/pwpdump" -r "$T/spool.pscap" >"$T/e.out"
+expect "$T/e.out" 'opener\[.*fopen("/periscope/missing.conf", O_RDONLY) = -1 ENOENT' "spool file readable without a daemon"
+start_daemon -w opener -f "$T/spool.pscap"
+LD_PRELOAD=$LENS "$B/opener" "$T" 1 0
+sleep 0.3
+"$B/pwpdump" -r "$T/spool.pscap.1" >"$T/f.out"
+expect "$T/f.out" 'opener\[' "previous spool kept as .1"
+"$B/pwpdump" -p "$PORT" -t 1 >"$T/g.out"
+expect "$T/g.out" 'opener\[.*ENOENT' "file spool delivered on connect"
+"$B/pwpdump" -r "$T/spool.pscap" >"$T/h.out"
+expect_not "$T/h.out" 'opener\[' "spool file emptied once delivered"
+stop_daemon
+
+echo "6. shared memory released when the daemon stops"
 if [ "$(uname -s)" = QNX ]; then SHM=/dev/shmem/periscope; P=; else SHM=/dev/shm; P=periscope.; fi
 left=$(ls "$SHM" 2>/dev/null | grep -E "^${P}(ctl|reg|ring\.)" | tr '\n' ' ')
 [ -z "$left" ] && echo "  ok   nothing left in $SHM" || { echo "  FAIL left in $SHM: $left"; fail=1; }
 
 if [ "$fail" -ne 0 ]; then
-    echo "daemon log:"; cat "$T/daemon.log"
+    echo "daemon logs:"; cat "$T"/daemon.*.log
     echo "e2e: FAILED"
     exit 1
 fi

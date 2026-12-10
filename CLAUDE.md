@@ -26,7 +26,7 @@ The first version was written without the SDP, so some choices were made to keep
 1. ~~**`use` messages**: embed usage text in `periscoped`, `pwpdump` and `libperiscope.so` with `usemsg`, so `use periscoped` works on the target.~~ Done 2026-12-10: `#ifdef __USAGE` blocks in each source, embedded by a CMake post-build step on QNX. Keep them in sync with the `usage()` functions.
 2. ~~**Timestamps from `ClockCycles()`** in the lens (cheaper than `clock_gettime`), converted by the daemon using the cycles-per-second from the system page.~~ Done 2026-12-10 (`clockconv` in `util.c`).
 3. ~~**Catch every open**: run the spike from the README. If libc paths bypass the public wrappers, also wrap libc's lower-level connect function.~~ Done 2026-12-10: libc's internal opens go through the PLT; added `sopen` and `open_ext` wrappers instead (DESIGN.md, "Which opens the lens sees").
-4. **Spool to a bounded file** for early boot, as in the design, instead of memory only.
+4. ~~**Spool to a bounded file** for early boot, as in the design, instead of memory only.~~ Done 2026-12-10: `periscoped -f file`, in the capture format; `pwpdump -r` reads it.
 5. ~~**Parent PIDs and "lens loaded"** from QNX `/proc` (`DCMD_PROC_INFO`, `DCMD_PROC_MAPDEBUG`) in `list_processes` and the events.~~ Done 2026-12-10: `ppid` and `lens` in `list_processes`; `ppid` in event record v2 (from the ring header).
 6. ~~**Shared-memory location**: check whether `/dev/shmem/periscope/` subdirectories work with `shm_open` on QNX 8; if so, follow the design.~~ Done 2026-12-10: they work; Linux keeps flat names.
 7. **Secpol snippet**: verify `secpol/periscoped.policy` with `secpolgenerate` on a real image.

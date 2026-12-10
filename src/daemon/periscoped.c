@@ -6,6 +6,7 @@
  */
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -58,6 +59,7 @@ static struct {
     const char *addr;
     int port;
     size_t spool_max;
+    const char *spool_path;   /* -f: spool to this file instead of memory */
     uint32_t ring_kb;
     int verbose;
     struct preset presets[MAX_PRESETS];
@@ -80,6 +82,10 @@ static struct {
     uint32_t npending;
     struct buf spool;         /* frames kept while no client is connected */
     uint64_t spool_dropped;
+    int spool_fd;             /* -f spool file, or -1 */
+    size_t spool_hdr;         /* bytes of magic + HELLO at its start */
+    size_t spool_size;
+    uint32_t spool_strs;      /* string ids already written to it */
     uint64_t events_total;
     struct clockconv clock;   /* lens timestamps to wall time */
 } D;
@@ -441,6 +447,96 @@ static void sync_strings(void)
     }
 }
 
+/* ------------------------------------------------------------ file spool */
+
+static void hello_json(struct buf *j);
+
+/*
+ * With -f, frames kept while no client is connected go to a file in the
+ * capture format (pwp.h): magic, HELLO, then STRINGS before the EVENTS that
+ * use them. It is self-contained, so a boot trace can be read with
+ * `pwpdump -r` or opened in the GUI even if no client ever connected.
+ */
+static int write_all(int fd, const void *p, size_t n)
+{
+    const uint8_t *b = p;
+
+    while (n > 0) {
+        ssize_t w = write(fd, b, n);
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w <= 0)
+            return -1;
+        b += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
+/* Keep the previous run's spool as <file>.1 and start a new one. */
+static void spool_open(void)
+{
+    char old[PATH_MAX];
+    struct buf b = {0}, j = {0};
+    uint8_t h[PWP_HEADER_SIZE];
+
+    snprintf(old, sizeof old, "%s.1", D.spool_path);
+    if (rename(D.spool_path, old) == 0)
+        logv("previous spool kept as %s", old);
+    D.spool_fd = open(D.spool_path, O_RDWR | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);
+    if (D.spool_fd < 0)
+        die(D.spool_path);
+    hello_json(&j);
+    pwp_put_header(h, PWP_HELLO, (uint32_t)j.len);
+    buf_append(&b, PWP_CAPTURE_MAGIC, PWP_CAPTURE_MAGIC_LEN);
+    buf_append(&b, h, sizeof h);
+    buf_append(&b, j.data, j.len);
+    if (write_all(D.spool_fd, b.data, b.len) != 0)
+        die(D.spool_path);
+    D.spool_hdr = D.spool_size = b.len;
+    D.spool_strs = 0;
+    buf_free(&b);
+    buf_free(&j);
+}
+
+/* Append one EVENTS frame, preceded by the strings the file lacks. */
+static void spool_put(const uint8_t *hdr, size_t hlen)
+{
+    struct buf b = {0};
+
+    if (D.strs.count > D.spool_strs)
+        strtab_frame(&D.strs, D.spool_strs, D.strs.count, &b);
+    buf_append(&b, hdr, hlen);
+    buf_append(&b, D.pending.data, D.pending.len);
+    if (D.spool_size + b.len > D.spool_max || write_all(D.spool_fd, b.data, b.len) != 0) {
+        /* Full, or a write error: drop, and never leave half a frame. */
+        if (ftruncate(D.spool_fd, (off_t)D.spool_size) != 0)
+            logv("spool: %s", strerror(errno));
+        D.spool_dropped += D.npending;
+    } else {
+        D.spool_size += b.len;
+        D.spool_strs = D.strs.count;
+    }
+    buf_free(&b);
+}
+
+/* Queue the spooled frames (after the file's HELLO) to the client, then empty it. */
+static void spool_replay(void)
+{
+    size_t n = D.spool_size - D.spool_hdr;
+
+    if (n > 0 && buf_reserve(&D.out, n) == 0) {
+        if (pread(D.spool_fd, D.out.data + D.out.len, n, (off_t)D.spool_hdr) == (ssize_t)n)
+            D.out.len += n;
+        else
+            logv("spool: cannot read back %zu bytes", n);
+    }
+    if (ftruncate(D.spool_fd, (off_t)D.spool_hdr) != 0)
+        logv("spool: %s", strerror(errno));
+    D.spool_size = D.spool_hdr;
+    D.spool_strs = 0;
+}
+
 static void flush_pending(void)
 {
     uint8_t hdr[PWP_HEADER_SIZE + PWP_EVENTS_HEADER];
@@ -458,6 +554,9 @@ static void flush_pending(void)
     if (client_ready()) {
         sync_strings();
         dst = &D.out;
+    } else if (D.spool_fd >= 0) {
+        spool_put(hdr, sizeof hdr);
+        dst = NULL;
     } else if (D.spool.len + sizeof hdr + D.pending.len <= D.spool_max) {
         dst = &D.spool;
     } else {
@@ -472,20 +571,26 @@ static void flush_pending(void)
     D.npending = 0;
 }
 
-static void send_hello(void)
+static void hello_json(struct buf *j)
 {
-    struct buf j = {0};
     struct utsname u;
 
     uname(&u);
-    buf_printf(&j, "{\"proto\":%d,\"daemon\":\"periscoped " PERISCOPED_VERSION "\","
+    buf_printf(j, "{\"proto\":%d,\"daemon\":\"periscoped " PERISCOPED_VERSION "\","
                "\"os\":", PWP_VERSION);
-    buf_json_str(&j, u.sysname);
-    buf_printf(&j, ",\"arch\":");
-    buf_json_str(&j, u.machine);
-    buf_printf(&j, ",\"node\":");
-    buf_json_str(&j, u.nodename);
-    buf_printf(&j, ",\"pid\":%d}", (int)getpid());
+    buf_json_str(j, u.sysname);
+    buf_printf(j, ",\"arch\":");
+    buf_json_str(j, u.machine);
+    buf_printf(j, ",\"node\":");
+    buf_json_str(j, u.nodename);
+    buf_printf(j, ",\"pid\":%d}", (int)getpid());
+}
+
+static void send_hello(void)
+{
+    struct buf j = {0};
+
+    hello_json(&j);
     send_json(PWP_HELLO, &j);
     buf_free(&j);
 }
@@ -823,15 +928,19 @@ static void accept_client(void)
     }
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    flush_pending(); /* into the spool: nothing may precede HELLO */
     D.cfd = fd;
     D.strs.sent = 0;
     logv("client connected");
 
-    flush_pending();
     send_hello();
     sync_strings();
-    buf_append(&D.out, D.spool.data, D.spool.len);
-    D.spool.len = 0;
+    if (D.spool_fd >= 0) {
+        spool_replay();
+    } else {
+        buf_append(&D.out, D.spool.data, D.spool.len);
+        D.spool.len = 0;
+    }
     send_status();
 }
 
@@ -897,13 +1006,16 @@ static void on_signal(int sig)
 #ifdef __USAGE
 %C - Periscope daemon: serves file-open events from the lens over PWP
 
-%C [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-w name]... [-W name]... [-v]
+%C [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-f file] [-w name]... [-W name]... [-v]
 
 Options:
  -a addr     listen address (default 0.0.0.0)
  -p port     listen port (default 7770)
  -k kb       default ring size per watched process (default 128)
  -s mb       events kept while no client is connected (default 8)
+ -f file     keep them in this file instead of memory (a capture that
+             pwpdump -r and the GUI can read); a previous file is kept
+             as file.1
  -w name     watch processes with this name from startup
  -W name     same, failures only
  -v          log to stderr
@@ -915,12 +1027,13 @@ LD_PRELOAD=/lib/libperiscope.so. Clients: the Periscope GUI, or pwpdump.
 static void usage(void)
 {
     fprintf(stderr,
-        "usage: periscoped [-a addr] [-p port] [-k ring_kb] [-s spool_mb]\n"
+        "usage: periscoped [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-f file]\n"
         "                  [-w name]... [-W name]... [-v]\n"
         "  -a addr     listen address (default 0.0.0.0)\n"
         "  -p port     listen port (default %d)\n"
         "  -k kb       default ring size per watched process (default %u)\n"
         "  -s mb       events kept while no GUI is connected (default 8)\n"
+        "  -f file     keep them in this file instead of memory\n"
         "  -w name     watch processes with this name from startup\n"
         "  -W name     same, failures only\n"
         "  -v          log to stderr\n",
@@ -938,14 +1051,16 @@ int main(int argc, char **argv)
     D.spool_max = 8u * 1024u * 1024u;
     D.ring_kb = PSC_RING_DEFAULT_KB;
     D.cfd = -1;
+    D.spool_fd = -1;
     strtab_init(&D.strs);
 
-    while ((opt = getopt(argc, argv, "a:p:k:s:w:W:vh")) != -1) {
+    while ((opt = getopt(argc, argv, "a:p:k:s:f:w:W:vh")) != -1) {
         switch (opt) {
         case 'a': D.addr = optarg; break;
         case 'p': D.port = atoi(optarg); break;
         case 'k': D.ring_kb = (uint32_t)atoi(optarg); break;
         case 's': D.spool_max = (size_t)atoi(optarg) * 1024u * 1024u; break;
+        case 'f': D.spool_path = optarg; break;
         case 'w':
         case 'W':
             if (D.npresets < MAX_PRESETS) {
@@ -966,6 +1081,8 @@ int main(int argc, char **argv)
     signal(SIGTERM, on_signal);
 
     clock_setup();
+    if (D.spool_path)
+        spool_open();
     setup_shm();
     for (int i = 0; i < D.npresets; i++)
         set_watch(PSC_MATCH_NAME, 0, D.presets[i].name, D.presets[i].failures_only, 0);
@@ -1010,6 +1127,8 @@ int main(int argc, char **argv)
     if (D.cfd >= 0)
         close(D.cfd);
     close(D.lfd);
+    if (D.spool_fd >= 0)
+        close(D.spool_fd);
     buf_free(&D.in);
     buf_free(&D.out);
     buf_free(&D.pending);

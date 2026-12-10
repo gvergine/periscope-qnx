@@ -121,6 +121,10 @@ For `fopen`-style calls the mode string is mapped to the equivalent flags (`"w"`
 
 `dropped` counts events a process could not record because its ring was full; `fill` is the ring's current use in percent. A client should make non-zero drop counts visible.
 
+## Capture files
+
+A capture (`.pscap`) is the 8 bytes `P S C A P 1 \n \0`, then HELLO, STRINGS and EVENTS frames exactly as on the wire. A HELLO starts a new string-id stream, so one file can hold sessions from several daemons. The GUI saves and opens captures; `periscoped -f` writes its spool in this format and `pwpdump -r` prints one.
+
 ## Security
 
 PWP has no authentication or encryption. Use it on lab networks and QEMU only; bind the daemon to a specific address with `periscoped -a`.

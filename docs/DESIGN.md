@@ -70,7 +70,9 @@ Tested in `tests/test_ring.c`: wrap-around with PAD records, drops when full, an
 1. Accept a client (a new one replaces the old) and read commands.
 2. Drain every registered ring, turning records into PWP events: wall-clock time, interned path, process name and errno name. Lens timestamps are raw `ClockCycles()` values (on QNX about half the cost of `clock_gettime`: 13 vs 27 ns on x86_64); the daemon converts them with `cycles_per_sec` from the system page and one (cycles, wall clock) pair read at start-up. On Linux the raw clock is `CLOCK_MONOTONIC` in ns.
 3. Once a second: release slots and rings of exited processes, send STATUS.
-4. Without a client, encoded events go to an in-memory spool (8 MB by default, `-s`); it is sent when a client connects.
+4. Without a client, encoded events go to the spool (8 MB by default, `-s`): in memory, or with `-f file` in a file. It is sent when a client connects, right after HELLO and the string table, and then emptied.
+
+The spool file is a capture (`PWP_CAPTURE_MAGIC`, a HELLO, then STRINGS before the EVENTS that use them), so it can be read without the daemon: `pwpdump -r`, or the GUI's Open. A frame that would pass the size limit, or fails to write, is dropped whole (counted in STATUS `spool_dropped`) and the file is cut back, so it never holds half a frame. At start-up an existing file is renamed to `file.1`: the trace of a boot that never saw a client survives the next one.
 
 `periscoped -w name` (or `-W name` for failures only) creates watches at startup, so early-boot processes are traced before any GUI connects.
 
@@ -80,7 +82,7 @@ Tested in `tests/test_ring.c`: wrap-around with PAD records, drops when full, an
 
 | Draft | As built | Why |
 | --- | --- | --- |
-| Spool in a local file | Spool in memory, bounded by `-s` | Simpler; enough for early-boot captures |
+| Spool in a local file | In memory by default; in a file with `-f`, bounded by `-s` | A default path may not exist on every image |
 | Daemon adds parent PIDs to events from `/proc` | The lens writes `getppid()` into its ring header at each exec; the daemon sends it in every event (record version 2) | Same value without a `/proc` lookup per process; `list_processes` does use `/proc` |
 | Commands `set_filter`, `fetch_spool` | `watch` takes `failures_only`; the spool is sent automatically on connect | Fewer commands |
 | Event record: path id only | Also process-name id and errno-name id | Clients need no per-OS errno tables |
