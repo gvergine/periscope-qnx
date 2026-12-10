@@ -1,0 +1,30 @@
+# Security policy rules for periscoped.
+#
+# Start the daemon under its own type:
+#     on -T periscoped_t /sbin/periscoped &
+#
+# Verified on QNX 8.0 (QEMU x86_64, mkqnximage --secpol=open): generated with
+# secpolgenerate, then run in restricted mode with only these rules for
+# periscoped_t. Type names of other services (io_sock_t, devb_t) come from
+# the policy you start from; these are mkqnximage's.
+
+type periscoped_t;
+
+allow periscoped_t self:ability {
+    # Every dynamically linked program.
+    prot_exec
+    map_fixed
+    # list_processes: read /proc/<pid>/ctl of other processes (parent PID,
+    # mappings). Without it the list still works, with no ppid and lens null.
+    xprocess_query
+    # Serve clients over TCP.
+    channel_connect:io_sock_t
+    network/jailroot
+};
+
+# The default port 7770 is above 1024, so network/privport is not needed.
+#
+# The lens needs no rules: it runs under each traced process's own type, and
+# its shared memory (/dev/shmem/periscope/) is served by procnto, which needs
+# no channel_connect. Processes that cannot signal the daemon still attach
+# (kill(pid, 0) failing with EPERM counts as alive).
