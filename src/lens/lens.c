@@ -12,6 +12,11 @@
  *   - not watched:    one atomic load and compare per call
  *   - watched:        the real call, then one record into this process's ring
  *
+ * Wrapped: open, openat, creat, fopen, freopen, opendir; sopen and open_ext
+ * on QNX; the *64 variants on Linux. Inside libc, other functions that open
+ * files (getpwnam, tzset, mkstemp, ...) call open() or fopen() through the
+ * PLT, so they are seen as well.
+ *
  * Rules for code that runs inside every process: libc only, no malloc on the
  * hot path, never block, never call an intercepted function from inside the
  * lens (t_in_lens guards that), and fall back to "not loaded" on any error.
@@ -59,6 +64,10 @@ static int   (*real_creat)(const char *, mode_t);
 static FILE *(*real_fopen)(const char *, const char *);
 static FILE *(*real_freopen)(const char *, const char *, FILE *);
 static DIR  *(*real_opendir)(const char *);
+#ifdef __QNXNTO__
+static int   (*real_sopen)(const char *, int, int, ...);
+static int   (*real_open_ext)(const char *, int, int, int);
+#endif
 #ifdef __linux__
 static int   (*real_open64)(const char *, int, ...);
 static int   (*real_openat64)(int, const char *, int, ...);
@@ -121,6 +130,10 @@ static void resolve(void)
     if (!real_fopen)    real_fopen    = dlsym(RTLD_NEXT, "fopen");
     if (!real_freopen)  real_freopen  = dlsym(RTLD_NEXT, "freopen");
     if (!real_opendir)  real_opendir  = dlsym(RTLD_NEXT, "opendir");
+#ifdef __QNXNTO__
+    if (!real_sopen)    real_sopen    = dlsym(RTLD_NEXT, "sopen");
+    if (!real_open_ext) real_open_ext = dlsym(RTLD_NEXT, "open_ext");
+#endif
 #ifdef __linux__
     if (!real_open64)   real_open64   = dlsym(RTLD_NEXT, "open64");
     if (!real_openat64) real_openat64 = dlsym(RTLD_NEXT, "openat64");
@@ -577,6 +590,33 @@ EXPORT int creat(const char *path, mode_t mode)
 
     WRAP_OPEN_FD(PSC_CALL_CREAT, real_creat, path, mode);
 }
+
+#ifdef __QNXNTO__
+/*
+ * QNX entry points that reach the resource manager without going through
+ * open(): libc's own fopen() uses sopen(), so a program calling sopen() or
+ * open_ext() directly would otherwise be invisible. Inside a wrapped fopen()
+ * t_in_lens hides the nested sopen(), so each open is reported once.
+ */
+EXPORT int sopen(const char *path, int oflag, int share, ...)
+{
+    va_list ap;
+    mode_t mode;
+    const int dirfd_for_record = NO_DIRFD;
+
+    va_start(ap, share);
+    mode = take_mode(oflag, ap);
+    va_end(ap);
+    WRAP_OPEN_FD(PSC_CALL_SOPEN, real_sopen, path, oflag, share, mode);
+}
+
+EXPORT int open_ext(const char *path, int oflag, int mode, int coflag)
+{
+    const int dirfd_for_record = NO_DIRFD;
+
+    WRAP_OPEN_FD(PSC_CALL_OPEN_EXT, real_open_ext, path, oflag, mode, coflag);
+}
+#endif
 
 #ifdef __linux__
 EXPORT int open64(const char *path, int oflag, ...)

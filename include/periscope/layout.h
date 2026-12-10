@@ -139,7 +139,9 @@ enum psc_call {
     PSC_CALL_CREAT   = 3,
     PSC_CALL_FOPEN   = 4,
     PSC_CALL_FREOPEN = 5,
-    PSC_CALL_OPENDIR = 6
+    PSC_CALL_OPENDIR = 6,
+    PSC_CALL_SOPEN   = 7,
+    PSC_CALL_OPEN_EXT = 8
 };
 
 struct psc_rec_open {

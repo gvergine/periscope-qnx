@@ -69,6 +69,12 @@ expect "$T/a.out" "opendir(\"$T\"" "opendir()"
 expect "$T/a.out" 'creat("' "creat()"
 expect "$T/a.out" '/periscope/from/child' "forked child traced"
 expect_not "$T/a.out" '^.* other\[' "unwatched process stays silent"
+if [ "$(uname -s)" = QNX ]; then
+    expect "$T/a.out" 'sopen(".*periscope-creat.txt", O_RDONLY) = [0-9]' "sopen()"
+    expect "$T/a.out" 'open_ext("/periscope/ext/missing", O_RDONLY) = -1 ENOENT' "open_ext()"
+    expect "$T/a.out" 'opener\[.*fopen("/etc/passwd"' "fopen() inside libc (getpwnam)"
+    expect "$T/a.out" 'opener\[.*open(".*periscope-tmp\.' "open() inside libc (mkstemp)"
+fi
 n=$(grep -c 'opener\[' "$T/a.out")
 [ "$n" -ge 24 ] && echo "  ok   $n events" || { echo "  FAIL only $n events"; fail=1; }
 

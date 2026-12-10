@@ -81,7 +81,7 @@ Readers use the record size to step, and ignore bytes beyond the fields they kno
 | 8 | 4 | pid |
 | 12 | 4 | tid |
 | 16 | 2 | event type: 1 = open |
-| 18 | 2 | call: 1 open, 2 openat, 3 creat, 4 fopen, 5 freopen, 6 opendir |
+| 18 | 2 | call: 1 open, 2 openat, 3 creat, 4 fopen, 5 freopen, 6 opendir, 7 sopen, 8 open_ext (7 and 8 are QNX-only); clients show unknown values as numbers |
 | 20 | 4 | result: file descriptor; 0 for a successful fopen/freopen/opendir; −1 on failure |
 | 24 | 4 | errno on failure, else 0 (numbering of the target OS) |
 | 28 | 4 | flags, portable `PWP_O_*` bits (below) |

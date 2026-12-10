@@ -46,8 +46,13 @@ enum pwp_call {
     PWP_CALL_CREAT   = 3,
     PWP_CALL_FOPEN   = 4,
     PWP_CALL_FREOPEN = 5,
-    PWP_CALL_OPENDIR = 6
+    PWP_CALL_OPENDIR = 6,
+    PWP_CALL_SOPEN   = 7, /* QNX */
+    PWP_CALL_OPEN_EXT = 8 /* QNX */
 };
+
+/* Highest call id this header knows. Clients show other ids as numbers. */
+#define PWP_CALL_LAST    PWP_CALL_OPEN_EXT
 
 /* Portable open flags. Target-specific O_* values are mapped to these. */
 #define PWP_O_ACCMODE    0x0003u
@@ -185,6 +190,8 @@ static inline const char *pwp_call_name(uint16_t call)
     case PWP_CALL_FOPEN:   return "fopen";
     case PWP_CALL_FREOPEN: return "freopen";
     case PWP_CALL_OPENDIR: return "opendir";
+    case PWP_CALL_SOPEN:   return "sopen";
+    case PWP_CALL_OPEN_EXT: return "open_ext";
     default:               return "?";
     }
 }

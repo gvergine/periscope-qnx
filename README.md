@@ -9,7 +9,7 @@
 
 **See which files your QNX processes open, live, and which opens fail.**
 
-Periscope is a tracer for QNX 8. A small preload library, the *lens*, records every `open`, `openat`, `creat`, `fopen`, `freopen` and `opendir` of the processes you choose to watch. A daemon, `periscoped`, streams those events over TCP to the [Periscope GUI](https://github.com/gvergine/periscope-gui) or to the bundled `pwpdump` command-line client.
+Periscope is a tracer for QNX 8. A small preload library, the *lens*, records every `open`, `openat`, `creat`, `fopen`, `freopen`, `opendir`, `sopen` and `open_ext` of the processes you choose to watch, including the files libc opens on a program's behalf (`getpwnam` reading `/etc/passwd`, `mkstemp`, time zones and so on). A daemon, `periscoped`, streams those events over TCP to the [Periscope GUI](https://github.com/gvergine/periscope-gui) or to the bundled `pwpdump` command-line client.
 
 The first use case is secpol: a service fails with `EACCES` or `EPERM` and nothing tells you which file it tried to open. With Periscope you see the path, the flags, the result and the errno name.
 
@@ -103,19 +103,13 @@ periscoped [-a addr] [-p port] [-k ring_kb] [-s spool_mb] [-w name]... [-W name]
 
 If your image uses secpol, run the daemon under its own type and add the rules in [`secpol/periscoped.policy`](secpol/periscoped.policy). It is a first draft: check it with `secpolgenerate` on your image.
 
-## First run on QNX (the spike)
-
-The one open design question is whether wrapping libc's public functions catches every open on QNX, including those libc makes internally. To check:
-
-1. Build for your target and copy `libperiscope.so`, `periscoped` and `pwpdump` to it.
-2. Start `periscoped -v &`, then `pwpdump -w ls &`.
-3. Run `LD_PRELOAD=/path/libperiscope.so ls /tmp` and a program that calls `fopen()`.
-4. Every file the program opens should appear. If `fopen()` calls are missing, the lens needs a wrapper for libc's lower-level connect function; see [`docs/DESIGN.md`](docs/DESIGN.md).
 
 ## Limits
 
 - Processes started before `LD_PRELOAD` is exported, statically linked programs and setuid programs (the runtime linker drops `LD_PRELOAD` for them) are not traced.
 - Code that sends `_IO_CONNECT` messages itself, bypassing libc, is invisible.
+- Shared libraries loaded by the runtime linker (at start-up or by `dlopen`) are not reported.
+- Opens of IPC objects (`shm_open`, `mq_open`, `sem_open`, `name_open`) are not reported.
 - For debug builds only: the shared memory is world-writable and PWP has no authentication.
 
 ## Documentation

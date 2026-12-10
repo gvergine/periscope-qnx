@@ -20,7 +20,7 @@ process + lens ──record──► /periscope.ring.<pid> ──drain──┤
 
 | Part | Source | What it does |
 | --- | --- | --- |
-| Lens, `libperiscope.so` | `src/lens/lens.c` | Preloaded into processes; wraps `open`, `openat`, `creat`, `fopen`, `freopen`, `opendir` (plus `open64`, `openat64`, `fopen64` on Linux) |
+| Lens, `libperiscope.so` | `src/lens/lens.c` | Preloaded into processes; wraps `open`, `openat`, `creat`, `fopen`, `freopen`, `opendir`, plus `sopen` and `open_ext` on QNX and `open64`, `openat64`, `fopen64` on Linux |
 | Daemon, `periscoped` | `src/daemon/` | Owns the control block and registration table, drains rings, serves PWP |
 | Ring buffer | `src/common/ring.c` | Lock-free, many writers and one reader, in shared memory |
 | Layout | `include/periscope/layout.h` | Shared-memory structures used by lens and daemon |
@@ -85,7 +85,17 @@ Tested in `tests/test_ring.c`: wrap-around with PAD records, drops when full, an
 | Event record: path id only | Also process-name id and errno-name id | Clients need no per-OS errno tables |
 | Raw `O_*` flags | Portable `PWP_O_*` flags | QNX and Linux use different values |
 
-## Open questions
+## Which opens the lens sees (QNX)
 
-- **Does wrapping the public functions catch every open?** On Linux, glibc's `fopen` opens files internally without going through the exported `open`, and the lens reports it as `fopen` anyway. On QNX this must be checked on a real image (see the spike in the README). If some libc paths bypass the wrappers, the lens should also wrap libc's lower-level connect function.
-- **Ring discovery** uses the registration table (decided). **Dormant re-check**: every 64 calls, at most once per 2 s (decided).
+Checked on QNX 8 (x86_64 and aarch64le) by disassembling `libc.so.6` and confirmed by `tests/e2e.sh` on QEMU:
+
+- Inside libc, every function that opens a file calls `open`, `fopen` or `opendir` **through the PLT**, so the preloaded wrappers see them: `getpwnam`/`getgrnam` (`fopen`), `mkstemp`, `tzset`, `openlog`, `daemon`, `getutent` (`open`), `scandir`, `glob` (`opendir`).
+- `fopen` itself goes `fopen → _fsopen → sopen → _vopen → _open_ext → _connect_ctrl`, not through `open`. A program calling `sopen` or `open_ext` directly would bypass the `open` wrapper, so the lens wraps both (call ids 7 and 8). Inside a wrapped `fopen`, the guard hides the nested `sopen`, so each open is reported once.
+- Wrapping libc's lower-level `_connect_ctrl` is therefore not needed. It has no public prototype in SDP 8, and its other callers are not file opens: `stat`, `access`, `unlink`, `rename`, `chdir`, `shm_open`.
+- Not seen: shared libraries loaded by the runtime linker, IPC objects opened through `_connect` (`shm_open`, `mq_open`, `sem_open`, `name_open`), and code that sends `_IO_CONNECT` itself.
+
+On Linux, glibc's `fopen` opens files internally without the exported `open`; the lens reports it as `fopen` anyway, but opens inside other glibc functions (`getpwnam`, `mkstemp`) are not seen.
+
+## Decided
+
+**Ring discovery** uses the registration table. **Dormant re-check**: every 64 calls, at most once per 2 s.
