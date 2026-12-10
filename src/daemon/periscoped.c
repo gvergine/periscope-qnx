@@ -22,6 +22,10 @@
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __QNXNTO__
+#include <sys/neutrino.h>
+#include <sys/syspage.h>
+#endif
 
 #include "periscope/layout.h"
 #include "pwp/pwp.h"
@@ -75,7 +79,7 @@ static struct {
     struct buf spool;         /* frames kept while no client is connected */
     uint64_t spool_dropped;
     uint64_t events_total;
-    int64_t mono_to_wall_ns;
+    struct clockconv clock;   /* lens timestamps to wall time */
 } D;
 
 static volatile sig_atomic_t g_stop;
@@ -111,6 +115,19 @@ static int64_t wall_ns(void)
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     return (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
+}
+
+/* Anchor the conversion of lens timestamps (see now_raw() in the lens). */
+static void clock_setup(void)
+{
+#ifdef __QNXNTO__
+    D.clock.raw0 = ClockCycles();
+    D.clock.per_sec = SYSPAGE_ENTRY(qtime)->cycles_per_sec;
+#else
+    D.clock.raw0 = mono_ns();
+    D.clock.per_sec = 1000000000ull;
+#endif
+    D.clock.wall0_ns = wall_ns();
 }
 
 static int pid_alive(int32_t pid)
@@ -284,7 +301,7 @@ static void on_record(const struct psc_rec *rec, uint32_t size, void *ud)
         return;
 
     memset(&e, 0, sizeof e);
-    e.t_ns = (int64_t)r->t_mono_ns + D.mono_to_wall_ns;
+    e.t_ns = clockconv_wall(&D.clock, r->t_raw);
     e.pid = s->pid;
     e.tid = r->tid;
     e.type = PWP_EV_OPEN;
@@ -866,7 +883,7 @@ int main(int argc, char **argv)
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
 
-    D.mono_to_wall_ns = wall_ns() - (int64_t)mono_ns();
+    clock_setup();
     setup_shm();
     for (int i = 0; i < D.npresets; i++)
         set_watch(PSC_MATCH_NAME, 0, D.presets[i].name, D.presets[i].failures_only, 0);

@@ -49,7 +49,7 @@ On QNX these appear under `/dev/shmem/periscope/`; procnto creates the directory
 | --- | --- | --- |
 | Dormant (no daemon) | one counter increment; every 64 calls, if 2 s passed, one attach attempt | the attach succeeds |
 | Attached, not watched | one atomic load and compare of `generation` | `generation` moves |
-| Watched | the real call, a monotonic timestamp, one ring record | `generation` moves |
+| Watched | the real call, a `ClockCycles()` timestamp (monotonic ns on Linux), one ring record | `generation` moves |
 
 Rules: libc only, no malloc on the hot path, never block (a full ring drops the event and counts it), a thread-local guard stops recursion (so `fopen` calling `open` inside libc is reported once, as `fopen`), and any setup error leaves the process as if the lens were not loaded. The daemon process itself is never traced.
 
@@ -68,7 +68,7 @@ Tested in `tests/test_ring.c`: wrap-around with PAD records, drops when full, an
 `poll()` with a 5 ms timeout, single-threaded:
 
 1. Accept a client (a new one replaces the old) and read commands.
-2. Drain every registered ring, turning records into PWP events: wall-clock time, interned path, process name and errno name.
+2. Drain every registered ring, turning records into PWP events: wall-clock time, interned path, process name and errno name. Lens timestamps are raw `ClockCycles()` values (on QNX about half the cost of `clock_gettime`: 13 vs 27 ns on x86_64); the daemon converts them with `cycles_per_sec` from the system page and one (cycles, wall clock) pair read at start-up. On Linux the raw clock is `CLOCK_MONOTONIC` in ns.
 3. Once a second: release slots and rings of exited processes, send STATUS.
 4. Without a client, encoded events go to an in-memory spool (8 MB by default, `-s`); it is sent when a client connects.
 
@@ -78,7 +78,6 @@ Tested in `tests/test_ring.c`: wrap-around with PAD records, drops when full, an
 
 | Draft | As built | Why |
 | --- | --- | --- |
-| Timestamps from `ClockCycles()` | `CLOCK_MONOTONIC`, converted to wall time by the daemon | Same code on QNX and Linux; ordering is preserved |
 | Spool in a local file | Spool in memory, bounded by `-s` | Simpler; enough for early-boot captures |
 | Daemon adds parent PIDs from `/proc` | The lens writes its parent PID into the ring header; not yet sent over PWP | Avoids `/proc` lookups per process |
 | `list_processes` tells whether the lens is loaded | Reports `registered` (has a ring) and `watched` | Detecting a loaded library from outside needs QNX-specific `/proc` calls |

@@ -86,8 +86,24 @@ static void test_events(void)
     CHECK(errno_name(0) == NULL);
 }
 
+static void test_clock(void)
+{
+    /* 2.9 GHz cycle counter, anchored near the top of the 64-bit range. */
+    struct clockconv c = { UINT64_MAX - 1000, 1700000000000000000ll, 2900000000ull };
+    struct clockconv ns = { 5000, 1700000000000000000ll, 1000000000ull };
+
+    CHECK(clockconv_wall(&c, c.raw0) == c.wall0_ns);
+    CHECK(clockconv_wall(&c, c.raw0 + 2900000000ull) == c.wall0_ns + 1000000000ll);
+    /* An hour later, past the counter's wrap: no overflow in the product. */
+    CHECK(clockconv_wall(&c, c.raw0 + 3600ull * 2900000000ull) ==
+          c.wall0_ns + 3600ll * 1000000000ll);
+    CHECK(clockconv_wall(&c, c.raw0 - 29) == c.wall0_ns - 10);  /* before the anchor */
+    CHECK(clockconv_wall(&ns, 5000 + 123456789) == ns.wall0_ns + 123456789);
+}
+
 int main(void)
 {
+    test_clock();
     test_strtab();
     test_json();
     test_events();

@@ -42,7 +42,7 @@ extern "C" {
 #define PSC_CTL_MAGIC         0x4c544350u /* "PCTL" */
 #define PSC_REG_MAGIC         0x47455250u /* "PREG" */
 #define PSC_RING_MAGIC        0x474e5250u /* "PRNG" */
-#define PSC_LAYOUT_VERSION    2u
+#define PSC_LAYOUT_VERSION    3u
 
 #define PSC_MAX_WATCH         64
 #define PSC_NAME_MAX          64
@@ -157,7 +157,7 @@ enum psc_call {
 
 struct psc_rec_open {
     struct psc_rec rec;
-    uint64_t t_mono_ns;     /* CLOCK_MONOTONIC at the call */
+    uint64_t t_raw;         /* ClockCycles() on QNX, CLOCK_MONOTONIC ns elsewhere */
     int32_t  tid;
     uint16_t call;          /* enum psc_call */
     uint16_t path_len;      /* bytes in path[], no NUL */

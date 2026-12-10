@@ -314,3 +314,15 @@ const char *errno_name(int err)
         return NULL;
     }
 }
+
+/* ----------------------------------------------------------------- clock */
+
+int64_t clockconv_wall(const struct clockconv *c, uint64_t raw)
+{
+    /* 128-bit product: ticks * 1e9 overflows 64 bits after a few seconds. */
+    __int128 d = (__int128)(int64_t)(raw - c->raw0);
+
+    if (c->per_sec == 0)
+        return c->wall0_ns;
+    return c->wall0_ns + (int64_t)(d * 1000000000 / (__int128)c->per_sec);
+}

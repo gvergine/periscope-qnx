@@ -64,6 +64,22 @@ int json_get_str(const char *json, const char *key, char *out, size_t outsz);
 int json_get_int(const char *json, const char *key, long long *out);
 int json_get_bool(const char *json, const char *key, int *out);
 
+/* ----------------------------------------------------------------- clock */
+
+/*
+ * Converts the lens's raw timestamps (ClockCycles() on QNX, CLOCK_MONOTONIC
+ * nanoseconds elsewhere) to wall-clock nanoseconds, from one pair of
+ * readings taken together.
+ */
+struct clockconv {
+    uint64_t raw0;        /* raw clock at the anchor */
+    int64_t  wall0_ns;    /* wall clock at the anchor, ns since the epoch */
+    uint64_t per_sec;     /* raw ticks per second */
+};
+
+/* Wall-clock ns for a raw timestamp; earlier timestamps are fine too. */
+int64_t clockconv_wall(const struct clockconv *c, uint64_t raw);
+
 /* ----------------------------------------------------------------- errno */
 
 /* Symbolic name of an errno value ("EACCES"), or NULL when unknown. */

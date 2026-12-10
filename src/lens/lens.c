@@ -38,6 +38,9 @@
 #ifdef __linux__
 #include <sys/syscall.h>
 #endif
+#ifdef __QNXNTO__
+#include <sys/neutrino.h>
+#endif
 
 #include "periscope/layout.h"
 #include "pwp/pwp.h"
@@ -112,6 +115,19 @@ static uint64_t now_ns(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+/*
+ * Event timestamp in the target's raw clock: ClockCycles() on QNX, about
+ * half the cost of clock_gettime(); the daemon converts it to wall time.
+ */
+static inline uint64_t now_raw(void)
+{
+#ifdef __QNXNTO__
+    return ClockCycles();
+#else
+    return now_ns();
+#endif
 }
 
 static int32_t current_tid(void)
@@ -526,7 +542,7 @@ static void record(struct psc_ring_hdr *ring, uint16_t call, const char *path,
     r = (struct psc_rec_open *)psc_ring_reserve(ring, size);
     if (!r)
         return;
-    r->t_mono_ns = t;
+    r->t_raw = t;
     r->tid = current_tid();
     r->call = call;
     r->path_len = (uint16_t)plen;
@@ -561,7 +577,7 @@ static inline mode_t take_mode(int oflag, va_list ap)
         if (!(realfn)) { errno = ENOSYS; return -1; }                         \
         ring_ = lens_begin();                                                 \
         if (!ring_) return (realfn)(__VA_ARGS__);                             \
-        t_ = now_ns();                                                        \
+        t_ = now_raw();                                                       \
         t_in_lens = 1;                                                        \
         r_ = (realfn)(__VA_ARGS__);                                           \
         e_ = errno;                                                           \
@@ -669,7 +685,7 @@ static FILE *wrap_fopen(FILE *(*fn)(const char *, const char *), uint16_t call,
     ring = lens_begin();
     if (!ring)
         return fn(path, fmode);
-    t = now_ns();
+    t = now_raw();
     t_in_lens = 1;
     f = fn(path, fmode);
     e = errno;
@@ -705,7 +721,7 @@ EXPORT FILE *freopen(const char *path, const char *fmode, FILE *stream)
     ring = path ? lens_begin() : NULL; /* NULL path only changes the mode */
     if (!ring)
         return real_freopen(path, fmode, stream);
-    t = now_ns();
+    t = now_raw();
     t_in_lens = 1;
     f = real_freopen(path, fmode, stream);
     e = errno;
@@ -728,7 +744,7 @@ EXPORT DIR *opendir(const char *path)
     ring = lens_begin();
     if (!ring)
         return real_opendir(path);
-    t = now_ns();
+    t = now_raw();
     t_in_lens = 1;
     d = real_opendir(path);
     e = errno;
