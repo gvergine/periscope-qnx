@@ -1,0 +1,39 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  host:
+    name: Host build and tests (${{ matrix.cc }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake --preset host -DCMAKE_C_COMPILER=${{ matrix.cc }}
+      - name: Build
+        run: cmake --build build/host
+      - name: Test
+        run: ctest --preset host
+
+  sanitizers:
+    name: AddressSanitizer and UBSan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests under ASan and UBSan
+        run: |
+          cmake -S . -B build/asan -DCMAKE_BUILD_TYPE=Debug \
+                -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+          cmake --build build/asan
+          ctest --test-dir build/asan -R "ring|util" --output-on-failure
+      - name: Ring buffer under ThreadSanitizer
+        run: |
+          gcc -std=gnu11 -O1 -g -fsanitize=thread -Iinclude -Isrc/common \
+              tests/test_ring.c src/common/ring.c -o test_ring_tsan -lpthread
+          ./test_ring_tsan

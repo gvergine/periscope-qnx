@@ -1,0 +1,6 @@
+/build/
+/install/
+*.o
+*.so
+.vscode/
+.idea/
